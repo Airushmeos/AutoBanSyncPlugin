@@ -305,8 +305,32 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                             return true;
                         }
 
+                        // Prüfen ob Spieler bereits gebannt ist
                         if (banList.isBanned(name)) {
-                            return false;
+                            // Ban-Grund aktualisieren, falls er sich geändert hat
+                            org.bukkit.BanEntry existingEntry = banList.getBanEntry(name);
+                            if (existingEntry != null && existingEntry.getReason() != null) {
+                                String existingReason = existingEntry.getReason();
+                                // Prüfen ob der Grund sich geändert hat (ohne Prefix vergleichen)
+                                String existingReasonWithoutPrefix = existingReason.startsWith(reasonPrefix)
+                                        ? existingReason.substring(reasonPrefix.length())
+                                        : existingReason;
+
+                                if (!existingReasonWithoutPrefix.equals(reason)) {
+                                    // Grund hat sich geändert - Ban aktualisieren
+                                    Date existingExpiry = existingEntry.getExpiration();
+                                    banList.pardon(name);
+                                    banList.addBan(name, fullReason, existingExpiry, "AutoBanSync");
+                                    plugin.getLogger().info("Ban-Grund für " + name + " aktualisiert: " + reason);
+
+                                    // Online-Spieler kicken mit neuem Grund
+                                    Player onlinePlayer = Bukkit.getPlayer(name);
+                                    if (onlinePlayer != null && onlinePlayer.isOnline()) {
+                                        onlinePlayer.kick(Component.text(plugin.getConfig().getString("kick-message", "Du wurdest gebannt.")));
+                                    }
+                                }
+                            }
+                            return false; // Bereits gebannt, nicht als "neu" zählen
                         }
 
                         Date expiry = null;
