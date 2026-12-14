@@ -470,7 +470,8 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
             OfflinePlayer targetBan = Bukkit.getOfflinePlayer(targetName);
             String nameToBan = targetBan.getName() != null ? targetBan.getName() : targetName;
-            String uuidToBan = targetBan.getUniqueId().toString();
+            // Für nie-gejointete Spieler: UUID leer lassen (API muss damit umgehen können)
+            String uuidToBan = targetBan.hasPlayedBefore() ? targetBan.getUniqueId().toString() : "";
 
             BanList banList = Bukkit.getBanList(BanList.Type.NAME);
             banList.addBan(nameToBan, banReason, (Date) null, sender.getName());
@@ -509,7 +510,8 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
             OfflinePlayer targetTb = Bukkit.getOfflinePlayer(tbTarget);
             String nameToTb = targetTb.getName() != null ? targetTb.getName() : tbTarget;
-            String uuidToTb = targetTb.getUniqueId().toString();
+            // Für nie-gejointete Spieler: UUID leer lassen
+            String uuidToTb = targetTb.hasPlayedBefore() ? targetTb.getUniqueId().toString() : "";
 
             BanList tempBanList = Bukkit.getBanList(BanList.Type.NAME);
             tempBanList.addBan(nameToTb, tbReason, expiry, sender.getName());
@@ -539,7 +541,8 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
             OfflinePlayer targetMute = Bukkit.getOfflinePlayer(muteTarget);
             String nameToMute = targetMute.getName() != null ? targetMute.getName() : muteTarget;
-            String uuidToMute = targetMute.getUniqueId().toString();
+            // Für nie-gejointete Spieler: UUID leer lassen
+            String uuidToMute = targetMute.hasPlayedBefore() ? targetMute.getUniqueId().toString() : "";
 
             Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
                 plugin.getSyncService().getApiClient().sendBanToApi(nameToMute, uuidToMute, "mute", 0, muteReason);
