@@ -486,6 +486,12 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                 targetBan.getPlayer().kick(Component.text("Du wurdest gebannt: " + banReason));
             }
 
+            // Actionbar für alle Online-Spieler
+            String actionbarMsg = "§aSpieler §e" + nameToBan + " §awurde permanent gebannt";
+            for (Player p : Bukkit.getOnlinePlayers()) {
+                p.sendActionBar(Component.text(actionbarMsg));
+            }
+
             Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
                 plugin.getSyncService().getApiClient().sendBanToApi(nameToBan, uuidToBan, "ban", 0, banReason);
             });
@@ -525,6 +531,12 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                 targetTb.getPlayer().kick(Component.text("Temporär gebannt für " + formatDuration(durationSeconds) + "."));
             }
 
+            // Actionbar für alle Online-Spieler
+            String actionbarMsg = "§aSpieler §e" + nameToTb + " §awurde für §e" + formatDuration(durationSeconds) + " §agebannt";
+            for (Player p : Bukkit.getOnlinePlayers()) {
+                p.sendActionBar(Component.text(actionbarMsg));
+            }
+
             Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
                 plugin.getSyncService().getApiClient().sendBanToApi(nameToTb, uuidToTb, "tempban", durationSeconds, tbReason);
             });
@@ -561,6 +573,12 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
                 plugin.getSyncService().getApiClient().sendBanToApi(nameToMute, uuidToMute, "mute", 0, muteReason);
             });
+
+            // Actionbar für alle Online-Spieler
+            String actionbarMsg = "§aSpieler §e" + nameToMute + " §awurde gemutet";
+            for (Player p : Bukkit.getOnlinePlayers()) {
+                p.sendActionBar(Component.text(actionbarMsg));
+            }
 
             sender.sendMessage(Component.text("§aMute für " + nameToMute + " wurde an die API gesynct."));
             return true;
