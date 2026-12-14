@@ -490,7 +490,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             String actionbarMsg = "§aSpieler §e" + nameToBan + " §awurde permanent gebannt";
             for (Player p : Bukkit.getOnlinePlayers()) {
                 p.sendActionBar(Component.text(actionbarMsg));
-                p.playSound(p.getLocation(), org.bukkit.Sound.ENTITY_WITHER_DEATH, 1.0f, 1.0f);
+                p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_PLING, 1.0f, 1.0f);
             }
 
             Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
@@ -536,7 +536,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             String actionbarMsg = "§aSpieler §e" + nameToTb + " §awurde für §e" + formatDuration(durationSeconds) + " §agebannt";
             for (Player p : Bukkit.getOnlinePlayers()) {
                 p.sendActionBar(Component.text(actionbarMsg));
-                p.playSound(p.getLocation(), org.bukkit.Sound.ENTITY_WITHER_HURT, 1.0f, 1.0f);
+                p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_PLING, 1.0f, 1.0f);
             }
 
             Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
@@ -580,7 +580,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             String actionbarMsg = "§aSpieler §e" + nameToMute + " §awurde gemutet";
             for (Player p : Bukkit.getOnlinePlayers()) {
                 p.sendActionBar(Component.text(actionbarMsg));
-                p.playSound(p.getLocation(), org.bukkit.Sound.ENTITY_VILLAGER_NO, 1.0f, 1.0f);
+                p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_PLING, 1.0f, 1.0f);
             }
 
             sender.sendMessage(Component.text("§aMute für " + nameToMute + " wurde an die API gesynct."));
