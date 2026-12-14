@@ -391,6 +391,18 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
         @Override
         public boolean onCommand(@NotNull CommandSender sender, @NotNull Command command, @NotNull String label, @NotNull String[] args) {
+            String cmdLabel = label.toLowerCase();
+
+            // Standalone commands: /ban, /tempban, /mute
+            if (cmdLabel.equals("ban")) {
+                return handleBan(sender, args);
+            } else if (cmdLabel.equals("tempban")) {
+                return handleTempBan(sender, args);
+            } else if (cmdLabel.equals("mute")) {
+                return handleMute(sender, args);
+            }
+
+            // /autobansync subcommands
             if (!sender.hasPermission("autobansync.admin")) {
                 sender.sendMessage(Component.text("§cDazu hast du keine Berechtigung."));
                 return true;
@@ -423,82 +435,13 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                     break;
 
                 case "ban":
-                    if (args.length < 2) {
-                        sender.sendMessage(Component.text("§cVerwendung: /autobansync ban <Spieler> [Grund]"));
-                        return true;
-                    }
-                    String targetName = args[1];
-                    String banReason = args.length > 2 ? String.join(" ", Arrays.copyOfRange(args, 2, args.length)) : "Kein Grund angegeben";
-
-                    OfflinePlayer targetBan = Bukkit.getOfflinePlayer(targetName);
-                    String nameToBan = targetBan.getName() != null ? targetBan.getName() : targetName;
-                    String uuidToBan = targetBan.getUniqueId().toString();
-
-                    BanList banList = Bukkit.getBanList(BanList.Type.NAME);
-                    banList.addBan(nameToBan, banReason, (Date) null, sender.getName());
-                    if (targetBan.isOnline() && targetBan.getPlayer() != null) {
-                        targetBan.getPlayer().kick(Component.text("Du wurdest gebannt: " + banReason));
-                    }
-
-                    Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
-                        plugin.getSyncService().getApiClient().sendBanToApi(nameToBan, uuidToBan, "ban", 0, banReason);
-                    });
-
-                    sender.sendMessage(Component.text("§aSpieler " + nameToBan + " wurde permanent gebannt und an die API gesynct."));
-                    break;
+                    return handleBan(sender, args.length > 1 ? Arrays.copyOfRange(args, 1, args.length) : new String[0]);
 
                 case "tempban":
-                    if (args.length < 3) {
-                        sender.sendMessage(Component.text("§cVerwendung: /autobansync tempban <Spieler> <Minuten> [Grund]"));
-                        return true;
-                    }
-                    String tbTarget = args[1];
-                    long minutes;
-                    try {
-                        minutes = Long.parseLong(args[2]);
-                    } catch (NumberFormatException e) {
-                        sender.sendMessage(Component.text("§cUngültige Minutenanzahl."));
-                        return true;
-                    }
-                    String tbReason = args.length > 3 ? String.join(" ", Arrays.copyOfRange(args, 3, args.length)) : "Zeitlicher Bann";
-                    long durationSeconds = minutes * 60;
-                    Date expiry = Date.from(Instant.now().plus(Duration.ofMinutes(minutes)));
-
-                    OfflinePlayer targetTb = Bukkit.getOfflinePlayer(tbTarget);
-                    String nameToTb = targetTb.getName() != null ? targetTb.getName() : tbTarget;
-                    String uuidToTb = targetTb.getUniqueId().toString();
-
-                    BanList tempBanList = Bukkit.getBanList(BanList.Type.NAME);
-                    tempBanList.addBan(nameToTb, tbReason, expiry, sender.getName());
-                    if (targetTb.isOnline() && targetTb.getPlayer() != null) {
-                        targetTb.getPlayer().kick(Component.text("Temporär gebannt für " + minutes + " Minuten."));
-                    }
-
-                    Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
-                        plugin.getSyncService().getApiClient().sendBanToApi(nameToTb, uuidToTb, "tempban", durationSeconds, tbReason);
-                    });
-
-                    sender.sendMessage(Component.text("§aSpieler " + nameToTb + " wurde für " + minutes + " Minuten gebannt und an die API gesynct."));
-                    break;
+                    return handleTempBan(sender, args.length > 1 ? Arrays.copyOfRange(args, 1, args.length) : new String[0]);
 
                 case "mute":
-                    if (args.length < 2) {
-                        sender.sendMessage(Component.text("§cVerwendung: /autobansync mute <Spieler> [Grund]"));
-                        return true;
-                    }
-                    String muteTarget = args[1];
-                    String muteReason = args.length > 2 ? String.join(" ", Arrays.copyOfRange(args, 2, args.length)) : "Kein Grund angegeben";
-
-                    OfflinePlayer targetMute = Bukkit.getOfflinePlayer(muteTarget);
-                    String nameToMute = targetMute.getName() != null ? targetMute.getName() : muteTarget;
-                    String uuidToMute = targetMute.getUniqueId().toString();
-
-                    Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
-                        plugin.getSyncService().getApiClient().sendBanToApi(nameToMute, uuidToMute, "mute", 0, muteReason);
-                    });
-
-                    sender.sendMessage(Component.text("§aMute für " + nameToMute + " wurde an die API gesynct."));
-                    break;
+                    return handleMute(sender, args.length > 1 ? Arrays.copyOfRange(args, 1, args.length) : new String[0]);
 
                 case "token":
                     sender.sendMessage(Component.text("§6--- AutoBanSync API Info ---"));
@@ -513,6 +456,99 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             return true;
         }
 
+        private boolean handleBan(CommandSender sender, String[] args) {
+            if (!sender.hasPermission("autobansync.ban")) {
+                sender.sendMessage(Component.text("§cDazu hast du keine Berechtigung."));
+                return true;
+            }
+            if (args.length < 1) {
+                sender.sendMessage(Component.text("§cVerwendung: /ban <Spieler> [Grund]"));
+                return true;
+            }
+            String targetName = args[0];
+            String banReason = args.length > 1 ? String.join(" ", Arrays.copyOfRange(args, 1, args.length)) : "Kein Grund angegeben";
+
+            OfflinePlayer targetBan = Bukkit.getOfflinePlayer(targetName);
+            String nameToBan = targetBan.getName() != null ? targetBan.getName() : targetName;
+            String uuidToBan = targetBan.getUniqueId().toString();
+
+            BanList banList = Bukkit.getBanList(BanList.Type.NAME);
+            banList.addBan(nameToBan, banReason, (Date) null, sender.getName());
+            if (targetBan.isOnline() && targetBan.getPlayer() != null) {
+                targetBan.getPlayer().kick(Component.text("Du wurdest gebannt: " + banReason));
+            }
+
+            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+                plugin.getSyncService().getApiClient().sendBanToApi(nameToBan, uuidToBan, "ban", 0, banReason);
+            });
+
+            sender.sendMessage(Component.text("§aSpieler " + nameToBan + " wurde permanent gebannt und an die API gesynct."));
+            return true;
+        }
+
+        private boolean handleTempBan(CommandSender sender, String[] args) {
+            if (!sender.hasPermission("autobansync.ban")) {
+                sender.sendMessage(Component.text("§cDazu hast du keine Berechtigung."));
+                return true;
+            }
+            if (args.length < 2) {
+                sender.sendMessage(Component.text("§cVerwendung: /tempban <Spieler> <Minuten> [Grund]"));
+                return true;
+            }
+            String tbTarget = args[0];
+            long minutes;
+            try {
+                minutes = Long.parseLong(args[1]);
+            } catch (NumberFormatException e) {
+                sender.sendMessage(Component.text("§cUngültige Minutenanzahl."));
+                return true;
+            }
+            String tbReason = args.length > 2 ? String.join(" ", Arrays.copyOfRange(args, 2, args.length)) : "Zeitlicher Bann";
+            long durationSeconds = minutes * 60;
+            Date expiry = Date.from(Instant.now().plus(Duration.ofMinutes(minutes)));
+
+            OfflinePlayer targetTb = Bukkit.getOfflinePlayer(tbTarget);
+            String nameToTb = targetTb.getName() != null ? targetTb.getName() : tbTarget;
+            String uuidToTb = targetTb.getUniqueId().toString();
+
+            BanList tempBanList = Bukkit.getBanList(BanList.Type.NAME);
+            tempBanList.addBan(nameToTb, tbReason, expiry, sender.getName());
+            if (targetTb.isOnline() && targetTb.getPlayer() != null) {
+                targetTb.getPlayer().kick(Component.text("Temporär gebannt für " + minutes + " Minuten."));
+            }
+
+            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+                plugin.getSyncService().getApiClient().sendBanToApi(nameToTb, uuidToTb, "tempban", durationSeconds, tbReason);
+            });
+
+            sender.sendMessage(Component.text("§aSpieler " + nameToTb + " wurde für " + minutes + " Minuten gebannt und an die API gesynct."));
+            return true;
+        }
+
+        private boolean handleMute(CommandSender sender, String[] args) {
+            if (!sender.hasPermission("autobansync.mute")) {
+                sender.sendMessage(Component.text("§cDazu hast du keine Berechtigung."));
+                return true;
+            }
+            if (args.length < 1) {
+                sender.sendMessage(Component.text("§cVerwendung: /mute <Spieler> [Grund]"));
+                return true;
+            }
+            String muteTarget = args[0];
+            String muteReason = args.length > 1 ? String.join(" ", Arrays.copyOfRange(args, 1, args.length)) : "Kein Grund angegeben";
+
+            OfflinePlayer targetMute = Bukkit.getOfflinePlayer(muteTarget);
+            String nameToMute = targetMute.getName() != null ? targetMute.getName() : muteTarget;
+            String uuidToMute = targetMute.getUniqueId().toString();
+
+            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+                plugin.getSyncService().getApiClient().sendBanToApi(nameToMute, uuidToMute, "mute", 0, muteReason);
+            });
+
+            sender.sendMessage(Component.text("§aMute für " + nameToMute + " wurde an die API gesynct."));
+            return true;
+        }
+
         private void sendHelp(CommandSender sender) {
             sender.sendMessage(Component.text("§6--- AutoBanSync Befehle ---"));
             sender.sendMessage(Component.text("§e/autobansync status §7- Status anzeigen"));
@@ -522,11 +558,30 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             sender.sendMessage(Component.text("§e/autobansync tempban <Spieler> <Min> [Grund] §7- Temporär bannen & syncen"));
             sender.sendMessage(Component.text("§e/autobansync mute <Spieler> [Grund] §7- Mute an die API senden"));
             sender.sendMessage(Component.text("§e/autobansync token §7- API-Informationen anzeigen"));
+            sender.sendMessage(Component.text("§6--- Standalone Befehle ---"));
+            sender.sendMessage(Component.text("§e/ban <Spieler> [Grund] §7- Permanent bannen & syncen"));
+            sender.sendMessage(Component.text("§e/tempban <Spieler> <Min> [Grund] §7- Temporär bannen & syncen"));
+            sender.sendMessage(Component.text("§e/mute <Spieler> [Grund] §7- Mute an die API senden"));
         }
 
         @Override
         public List<String> onTabComplete(@NotNull CommandSender sender, @NotNull Command command, @NotNull String alias, @NotNull String[] args) {
             List<String> completions = new ArrayList<>();
+            String cmdLabel = alias.toLowerCase();
+
+            // Standalone commands tab completion
+            if (cmdLabel.equals("ban") || cmdLabel.equals("tempban") || cmdLabel.equals("mute")) {
+                if (args.length == 1) {
+                    for (Player p : Bukkit.getOnlinePlayers()) {
+                        if (p.getName().toLowerCase().startsWith(args[0].toLowerCase())) {
+                            completions.add(p.getName());
+                        }
+                    }
+                }
+                return completions;
+            }
+
+            // /autobansync subcommands
             if (sender.hasPermission("autobansync.admin")) {
                 if (args.length == 1) {
                     List.of("status", "sync", "reload", "ban", "tempban", "mute", "token", "help").forEach(sub -> {
