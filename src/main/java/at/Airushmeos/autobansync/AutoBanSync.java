@@ -45,6 +45,13 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             getCommand("autobansync").setExecutor(cmdHandler);
             getCommand("autobansync").setTabCompleter(cmdHandler);
         }
+        // Standalone commands registrieren
+        for (String cmdName : List.of("ban", "tempban", "mute")) {
+            if (getCommand(cmdName) != null) {
+                getCommand(cmdName).setExecutor(cmdHandler);
+                getCommand(cmdName).setTabCompleter(cmdHandler);
+            }
+        }
 
         restartSyncTask();
 
