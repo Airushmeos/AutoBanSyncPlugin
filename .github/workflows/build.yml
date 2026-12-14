@@ -1,0 +1,44 @@
+
+name: Minecraft Plugin - Production Release
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build and Publish Release
+    runs-on: ubuntu-latest
+
+    steps:
+      # Repository herunterladen
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      # Java einrichten
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      # Maven Build und Tests
+      - name: Build with Maven
+        run: mvn -B clean verify
+
+      # Release automatisch erstellen
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Minecraft Plugin Build #${{ github.run_number }}
+          generate_release_notes: true
+          make_latest: true
+          files: |
+            target/*.jar
+          fail_on_unmatched_files: true
