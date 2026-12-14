@@ -500,20 +500,19 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                 return true;
             }
             if (args.length < 2) {
-                sender.sendMessage(Component.text("§cVerwendung: /tempban <Spieler> <Minuten> [Grund]"));
+                sender.sendMessage(Component.text("§cVerwendung: /tempban <Spieler> <Dauer> [Grund]"));
+                sender.sendMessage(Component.text("§7Dauer-Formate: §e5m §7(Minuten), §e2h §7(Stunden), §e3d §7(Tage), §e1w §7(Wochen)"));
+                sender.sendMessage(Component.text("§7Beispiel: §e/tempban Spieler 1d Cheaten"));
                 return true;
             }
             String tbTarget = args[0];
-            long minutes;
-            try {
-                minutes = Long.parseLong(args[1]);
-            } catch (NumberFormatException e) {
-                sender.sendMessage(Component.text("§cUngültige Minutenanzahl."));
+            long durationSeconds = parseDuration(args[1]);
+            if (durationSeconds <= 0) {
+                sender.sendMessage(Component.text("§cUngültige Dauer. Formate: 5m, 2h, 3d, 1w"));
                 return true;
             }
             String tbReason = args.length > 2 ? String.join(" ", Arrays.copyOfRange(args, 2, args.length)) : "Zeitlicher Bann";
-            long durationSeconds = minutes * 60;
-            Date expiry = Date.from(Instant.now().plus(Duration.ofMinutes(minutes)));
+            Date expiry = Date.from(Instant.now().plusSeconds(durationSeconds));
 
             OfflinePlayer targetTb = Bukkit.getOfflinePlayer(tbTarget);
             String nameToTb = targetTb.getName() != null ? targetTb.getName() : tbTarget;
@@ -523,15 +522,23 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             BanList tempBanList = Bukkit.getBanList(BanList.Type.NAME);
             tempBanList.addBan(nameToTb, tbReason, expiry, sender.getName());
             if (targetTb.isOnline() && targetTb.getPlayer() != null) {
-                targetTb.getPlayer().kick(Component.text("Temporär gebannt für " + minutes + " Minuten."));
+                targetTb.getPlayer().kick(Component.text("Temporär gebannt für " + formatDuration(durationSeconds) + "."));
             }
 
             Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
                 plugin.getSyncService().getApiClient().sendBanToApi(nameToTb, uuidToTb, "tempban", durationSeconds, tbReason);
             });
 
-            sender.sendMessage(Component.text("§aSpieler " + nameToTb + " wurde für " + minutes + " Minuten gebannt und an die API gesynct."));
+            sender.sendMessage(Component.text("§aSpieler " + nameToTb + " wurde für " + formatDuration(durationSeconds) + " gebannt und an die API gesynct."));
             return true;
+        }
+
+        private String formatDuration(long seconds) {
+            if (seconds >= 604800) return (seconds / 604800) + "w";
+            if (seconds >= 86400) return (seconds / 86400) + "d";
+            if (seconds >= 3600) return (seconds / 3600) + "h";
+            if (seconds >= 60) return (seconds / 60) + "m";
+            return seconds + "s";
         }
 
         private boolean handleMute(CommandSender sender, String[] args) {
@@ -606,6 +613,25 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                 }
             }
             return completions;
+        }
+
+        private long parseDuration(String input) {
+            if (input == null || input.isEmpty()) return -1;
+            input = input.toLowerCase().trim();
+            try {
+                char unit = input.charAt(input.length() - 1);
+                long value = Long.parseLong(input.substring(0, input.length() - 1));
+                return switch (unit) {
+                    case 's' -> value;
+                    case 'm' -> value * 60L;
+                    case 'h' -> value * 3600L;
+                    case 'd' -> value * 86400L;
+                    case 'w' -> value * 604800L;
+                    default -> -1;
+                };
+            } catch (Exception e) {
+                return -1;
+            }
         }
     }
 }
