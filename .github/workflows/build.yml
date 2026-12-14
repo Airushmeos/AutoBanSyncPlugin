@@ -1,24 +1,28 @@
-name: Minecraft Plugin - Production Release
+name: Minecraft Plugin CI/CD
 
 on:
   push:
     branches:
       - main
 
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
 permissions:
   contents: write
 
 jobs:
-  build-and-release:
-    name: Build and Publish Release
+  build:
+    name: Build Minecraft Plugin
     runs-on: ubuntu-latest
 
     steps:
-      # Repository herunterladen
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      # Java einrichten
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
@@ -26,18 +30,24 @@ jobs:
           java-version: '21'
           cache: maven
 
-      # Maven Build und Tests
       - name: Build with Maven
         run: mvn -B clean verify
 
-      # Release automatisch erstellen
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: minecraft-plugin
+          path: target/*.jar
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Create GitHub Release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
           name: Minecraft Plugin Build #${{ github.run_number }}
           generate_release_notes: true
           make_latest: true
-          files: |
-            target/*.jar
+          files: target/*.jar
           fail_on_unmatched_files: true
