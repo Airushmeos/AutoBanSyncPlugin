@@ -307,7 +307,6 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
                         // Prüfen ob Spieler bereits gebannt ist
                         if (banList.isBanned(name)) {
-                            // Ban-Grund aktualisieren, falls er sich geändert hat
                             org.bukkit.BanEntry existingEntry = banList.getBanEntry(name);
                             if (existingEntry != null && existingEntry.getReason() != null) {
                                 String existingReason = existingEntry.getReason();
@@ -316,14 +315,35 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                                         ? existingReason.substring(reasonPrefix.length())
                                         : existingReason;
 
-                                if (!existingReasonWithoutPrefix.equals(reason)) {
-                                    // Grund hat sich geändert - Ban aktualisieren
-                                    Date existingExpiry = existingEntry.getExpiration();
-                                    banList.pardon(name);
-                                    banList.addBan(name, fullReason, existingExpiry, "AutoBanSync");
-                                    plugin.getLogger().info("Ban-Grund für " + name + " aktualisiert: " + reason);
+                                boolean reasonChanged = !existingReasonWithoutPrefix.equals(reason);
 
-                                    // Online-Spieler kicken mit neuem Grund
+                                // Bei Tempban: Prüfen ob Ablaufdatum aktualisiert werden muss
+                                boolean expiryChanged = false;
+                                Date newExpiry = null;
+                                if (banType.equals("tempban") && entry.duration_seconds() > 0) {
+                                    // WICHTIG: Expiry basierend auf dem ursprünglichen Ban-Timestamp der API berechnen,
+                                    // nicht auf Instant.now() - sonst wird der Ban bei jedem Sync verlängert!
+                                    newExpiry = Date.from(Instant.ofEpochMilli(entry.timestamp()).plusSeconds(entry.duration_seconds()));
+                                    Date existingExpiry = existingEntry.getExpiration();
+                                    if (existingExpiry == null || !existingExpiry.equals(newExpiry)) {
+                                        expiryChanged = true;
+                                    }
+                                }
+
+                                if (reasonChanged || expiryChanged) {
+                                    // Ban aktualisieren (Grund und/oder Ablaufdatum)
+                                    Date finalExpiry = expiryChanged ? newExpiry : existingEntry.getExpiration();
+                                    banList.pardon(name);
+                                    banList.addBan(name, fullReason, finalExpiry, "AutoBanSync");
+                                    if (reasonChanged && expiryChanged) {
+                                        plugin.getLogger().info("Ban-Grund und Ablaufdatum für " + name + " aktualisiert: " + reason);
+                                    } else if (reasonChanged) {
+                                        plugin.getLogger().info("Ban-Grund für " + name + " aktualisiert: " + reason);
+                                    } else {
+                                        plugin.getLogger().info("Tempban-Ablaufdatum für " + name + " aktualisiert.");
+                                    }
+
+                                    // Online-Spieler kicken mit aktualisiertem Grund
                                     Player onlinePlayer = Bukkit.getPlayer(name);
                                     if (onlinePlayer != null && onlinePlayer.isOnline()) {
                                         onlinePlayer.kick(Component.text(plugin.getConfig().getString("kick-message", "Du wurdest gebannt.")));
@@ -335,7 +355,8 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
                         Date expiry = null;
                         if (banType.equals("tempban") && entry.duration_seconds() > 0) {
-                            expiry = Date.from(Instant.now().plusSeconds(entry.duration_seconds()));
+                            // Expiry basierend auf API-Timestamp berechnen, nicht auf jetzt
+                            expiry = Date.from(Instant.ofEpochMilli(entry.timestamp()).plusSeconds(entry.duration_seconds()));
                         }
 
                         banList.addBan(name, fullReason, expiry, "AutoBanSync");
