@@ -6,6 +6,11 @@ on:
       - main
 
   pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - closed
     branches:
       - main
 
@@ -30,7 +35,7 @@ jobs:
           java-version: '21'
           cache: maven
 
-      - name: Build with Maven
+      - name: Maven Build
         run: mvn -B clean verify
 
       - name: Upload Artifact
@@ -39,6 +44,7 @@ jobs:
           name: minecraft-plugin
           path: target/*.jar
           if-no-files-found: error
+          retention-days: 30
 
       - name: Create GitHub Release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
