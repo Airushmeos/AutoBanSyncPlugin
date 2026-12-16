@@ -11,6 +11,9 @@ connect-timeout-seconds: 10
 read-timeout-seconds: 10
 max-entries: 1000
 
+# Server-Name, der an die API gesendet wird (z.B. für Identifikation im Webpanel)
+server-name: "In-Game"
+
 ban-reason-prefix: "[AutoBanSync] "
 kick-message: "Du wurdest auf Basis einer verifizierten Server-Meldung gebannt."
 debug-mode: false
