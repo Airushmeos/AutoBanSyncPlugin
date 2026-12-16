@@ -18,17 +18,23 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 import org.jetbrains.annotations.NotNull;
 
+import java.io.File;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.sql.*;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Level;
 import java.util.regex.Pattern;
+import java.util.Optional;
+import java.util.Date;
 
 public final class AutoBanSync extends JavaPlugin implements Listener {
 
@@ -318,13 +324,250 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         }
     }
 
+    /**
+     * Lokale SQLite-Datenbank für Ban-IDs und Metadaten
+     * Speichert lokale Bans mit eindeutigen IDs für den Ban-Screen
+     */
+    public static class LocalBanDatabase {
+        private final AutoBanSync plugin;
+        private Connection connection;
+        private final AtomicInteger banCounter = new AtomicInteger(0);
+        private final DateTimeFormatter idFormatter = DateTimeFormatter.ofPattern("yyyyMMdd");
+
+        public LocalBanDatabase(AutoBanSync plugin) {
+            this.plugin = plugin;
+            initializeDatabase();
+        }
+
+        private void initializeDatabase() {
+            try {
+                File dbFile = new File(plugin.getDataFolder(), "bans.db");
+                String url = "jdbc:sqlite:" + dbFile.getAbsolutePath();
+                connection = DriverManager.getConnection(url);
+
+                // Tabelle erstellen
+                String createTableSQL = """
+                    CREATE TABLE IF NOT EXISTS local_bans (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        ban_id TEXT UNIQUE NOT NULL,
+                        player_name TEXT NOT NULL,
+                        player_uuid TEXT,
+                        ban_type TEXT NOT NULL,
+                        reason TEXT NOT NULL,
+                        staff_name TEXT NOT NULL,
+                        server_name TEXT NOT NULL,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        expires_at TIMESTAMP,
+                        api_synced BOOLEAN DEFAULT FALSE,
+                        api_entry_id TEXT
+                    )
+                    """;
+                try (Statement stmt = connection.createStatement()) {
+                    stmt.execute(createTableSQL);
+                }
+
+                // Index für schnelle Lookups
+                try (Statement stmt = connection.createStatement()) {
+                    stmt.execute("CREATE INDEX IF NOT EXISTS idx_ban_id ON local_bans(ban_id)");
+                    stmt.execute("CREATE INDEX IF NOT EXISTS idx_player_name ON local_bans(player_name)");
+                    stmt.execute("CREATE INDEX IF NOT EXISTS idx_player_uuid ON local_bans(player_uuid)");
+                }
+
+                // Counter initialisieren (höchste ID des heutigen Tages finden)
+                loadCounter();
+
+                plugin.getLogger().info("Lokale Ban-Datenbank initialisiert: " + dbFile.getAbsolutePath());
+            } catch (SQLException e) {
+                plugin.getLogger().log(Level.SEVERE, "Fehler beim Initialisieren der lokalen Ban-Datenbank", e);
+            }
+        }
+
+        private void loadCounter() {
+            try {
+                String today = LocalDateTime.now().format(idFormatter);
+                String sql = "SELECT MAX(CAST(SUBSTR(ban_id, INSTR(ban_id, '-') + 1) AS INTEGER)) FROM local_bans WHERE ban_id LIKE ?";
+                try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+                    stmt.setString(1, "ABS-" + today + "-%");
+                    ResultSet rs = stmt.executeQuery();
+                    if (rs.next()) {
+                        int maxId = rs.getInt(1);
+                        banCounter.set(maxId);
+                    }
+                }
+            } catch (SQLException e) {
+                plugin.getLogger().warning("Konnte Ban-Counter nicht laden: " + e.getMessage());
+            }
+        }
+
+        /**
+         * Generiert eine neue eindeutige Ban-ID im Format: ABS-YYYYMMDD-NNNN
+         */
+        public synchronized String generateBanId() {
+            String today = LocalDateTime.now().format(idFormatter);
+            int next = banCounter.incrementAndGet();
+            return String.format("ABS-%s-%04d", today, next);
+        }
+
+        /**
+         * Speichert einen lokalen Ban-Eintrag
+         */
+        public boolean saveBan(String banId, String playerName, String playerUuid, String banType,
+                               String reason, String staffName, String serverName, Date expiresAt) {
+            String sql = """
+                INSERT INTO local_bans (ban_id, player_name, player_uuid, ban_type, reason, staff_name, server_name, expires_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """;
+            try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+                stmt.setString(1, banId);
+                stmt.setString(2, playerName);
+                stmt.setString(3, playerUuid);
+                stmt.setString(4, banType);
+                stmt.setString(5, reason);
+                stmt.setString(6, staffName);
+                stmt.setString(7, serverName);
+                if (expiresAt != null) {
+                    stmt.setTimestamp(8, new Timestamp(expiresAt.getTime()));
+                } else {
+                    stmt.setNull(8, Types.TIMESTAMP);
+                }
+                stmt.executeUpdate();
+                return true;
+            } catch (SQLException e) {
+                plugin.getLogger().log(Level.WARNING, "Fehler beim Speichern des lokalen Bans: " + banId, e);
+                return false;
+            }
+        }
+
+        /**
+         * Aktualisiert die API-Sync-Informationen für einen lokalen Ban
+         */
+        public void markApiSynced(String banId, String apiEntryId) {
+            String sql = "UPDATE local_bans SET api_synced = TRUE, api_entry_id = ? WHERE ban_id = ?";
+            try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+                stmt.setString(1, apiEntryId);
+                stmt.setString(2, banId);
+                stmt.executeUpdate();
+            } catch (SQLException e) {
+                plugin.getLogger().warning("Fehler beim Aktualisieren des API-Sync-Status: " + e.getMessage());
+            }
+        }
+
+        /**
+         * Holt einen Ban-Eintrag anhand der Ban-ID
+         */
+        public Optional<LocalBanEntry> getBanById(String banId) {
+            String sql = "SELECT * FROM local_bans WHERE ban_id = ?";
+            try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+                stmt.setString(1, banId);
+                ResultSet rs = stmt.executeQuery();
+                if (rs.next()) {
+                    return Optional.of(mapResultSet(rs));
+                }
+            } catch (SQLException e) {
+                plugin.getLogger().warning("Fehler beim Abrufen des Bans: " + e.getMessage());
+            }
+            return Optional.empty();
+        }
+
+        /**
+         * Holt den neuesten Ban für einen Spieler (nach Namen oder UUID)
+         */
+        public Optional<LocalBanEntry> getLatestBanForPlayer(String playerName, String playerUuid) {
+            String sql = "SELECT * FROM local_bans WHERE player_name = ? OR player_uuid = ? ORDER BY created_at DESC LIMIT 1";
+            try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+                stmt.setString(1, playerName);
+                stmt.setString(2, playerUuid);
+                ResultSet rs = stmt.executeQuery();
+                if (rs.next()) {
+                    return Optional.of(mapResultSet(rs));
+                }
+            } catch (SQLException e) {
+                plugin.getLogger().warning("Fehler beim Abrufen des neuesten Bans: " + e.getMessage());
+            }
+            return Optional.empty();
+        }
+
+        /**
+         * Prüft ob ein Spieler aktuell gebannt ist (lokal)
+         */
+        public boolean isPlayerBanned(String playerName, String playerUuid) {
+            String sql = "SELECT 1 FROM local_bans WHERE (player_name = ? OR player_uuid = ?) AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP) LIMIT 1";
+            try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+                stmt.setString(1, playerName);
+                stmt.setString(2, playerUuid);
+                ResultSet rs = stmt.executeQuery();
+                return rs.next();
+            } catch (SQLException e) {
+                plugin.getLogger().warning("Fehler beim Prüfen des Ban-Status: " + e.getMessage());
+            }
+            return false;
+        }
+
+        private LocalBanEntry mapResultSet(ResultSet rs) throws SQLException {
+            return new LocalBanEntry(
+                    rs.getInt("id"),
+                    rs.getString("ban_id"),
+                    rs.getString("player_name"),
+                    rs.getString("player_uuid"),
+                    rs.getString("ban_type"),
+                    rs.getString("reason"),
+                    rs.getString("staff_name"),
+                    rs.getString("server_name"),
+                    rs.getTimestamp("created_at"),
+                    rs.getTimestamp("expires_at"),
+                    rs.getBoolean("api_synced"),
+                    rs.getString("api_entry_id")
+            );
+        }
+
+        public void close() {
+            if (connection != null) {
+                try {
+                    connection.close();
+                } catch (SQLException e) {
+                    plugin.getLogger().warning("Fehler beim Schließen der Datenbank: " + e.getMessage());
+                }
+            }
+        }
+
+        /**
+         * Repräsentiert einen lokalen Ban-Eintrag
+         */
+        public record LocalBanEntry(
+                int id,
+                String banId,
+                String playerName,
+                String playerUuid,
+                String banType,
+                String reason,
+                String staffName,
+                String serverName,
+                Timestamp createdAt,
+                Timestamp expiresAt,
+                boolean apiSynced,
+                String apiEntryId
+        ) {
+            public boolean isExpired() {
+                return expiresAt != null && expiresAt.before(new Timestamp(System.currentTimeMillis()));
+            }
+
+            public boolean isPermanent() {
+                return expiresAt == null;
+            }
+        }
+    }
+
     private SyncService syncService;
     private BukkitTask syncTask;
     private ReasonConfigManager reasonConfigManager;
+    private LocalBanDatabase localBanDatabase;
 
     @Override
     public void onEnable() {
         saveDefaultConfig();
+
+        // Initialize LocalBanDatabase (SQLite for local ban IDs)
+        this.localBanDatabase = new LocalBanDatabase(this);
 
         // Initialize ReasonConfigManager (loads reasons.yml and messages.yml)
         this.reasonConfigManager = new ReasonConfigManager(this);
@@ -360,6 +603,9 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         if (syncTask != null) {
             syncTask.cancel();
         }
+        if (localBanDatabase != null) {
+            localBanDatabase.close();
+        }
         getLogger().info("AutoBanSync deaktiviert.");
     }
 
@@ -383,6 +629,10 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
     public ReasonConfigManager getReasonConfigManager() {
         return reasonConfigManager;
+    }
+
+    public LocalBanDatabase getLocalBanDatabase() {
+        return localBanDatabase;
     }
 
     @EventHandler
@@ -602,6 +852,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
                 String reason = entry.reason() != null ? entry.reason() : "Kein Grund";
                 String fullReason = reasonPrefix + reason;
+                String apiEntryId = entry.entry_id() != null ? entry.entry_id() : "API-" + entry.timestamp();
 
                 try {
                     boolean success = Bukkit.getScheduler().callSyncMethod(plugin, () -> {
@@ -665,9 +916,22 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
                         banList.addBan(name, fullReason, expiry, "AutoBanSync");
 
+                        // Speichere in lokaler DB mit API entry_id
+                        String uuidStr = uuid != null ? uuid.toString() : "";
+                        plugin.getLocalBanDatabase().saveBan(apiEntryId, name, uuidStr, banType, fullReason, "AutoBanSync-API",
+                                plugin.getConfig().getString("server-name", "In-Game"), expiry);
+
                         Player onlinePlayer = Bukkit.getPlayer(name);
                         if (onlinePlayer != null && onlinePlayer.isOnline()) {
-                            onlinePlayer.kick(Component.text(plugin.getConfig().getString("kick-message", "Du wurdest gebannt.")));
+                            // Kick mit API entry_id
+                            String kickMsg = plugin.getReasonConfigManager().formatMessage(
+                                    plugin.getReasonConfigManager().getMessage("kick-" + banType),
+                                    plugin.getReasonConfigManager().createPlaceholders(name, fullReason,
+                                            banType.equals("tempban") ? formatDuration(entry.duration_seconds()) : "",
+                                            "AutoBanSync-API", plugin.getConfig().getString("server-name", "In-Game"),
+                                            apiEntryId, banType)
+                            );
+                            onlinePlayer.kick(Component.text(kickMsg));
                         }
 
                         return true;
@@ -679,6 +943,14 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                 }
             }
             return processedCount;
+        }
+
+        private String formatDuration(long seconds) {
+            if (seconds >= 604800) return (seconds / 604800) + "w";
+            if (seconds >= 86400) return (seconds / 86400) + "d";
+            if (seconds >= 3600) return (seconds / 3600) + "h";
+            if (seconds >= 60) return (seconds / 60) + "m";
+            return seconds + "s";
         }
 
         public long getLastSuccessfulSync() { return lastSuccessfulSync; }
@@ -697,7 +969,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         public boolean onCommand(@NotNull CommandSender sender, @NotNull Command command, @NotNull String label, @NotNull String[] args) {
             String cmdLabel = label.toLowerCase();
 
-            // Standalone commands: /ban, /tempban, /mute, /banreasons
+            // Standalone commands: /ban, /tempban, /mute, /banreasons, /baninfo
             if (cmdLabel.equals("ban")) {
                 return handleBan(sender, args);
             } else if (cmdLabel.equals("tempban")) {
@@ -706,6 +978,8 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                 return handleMute(sender, args);
             } else if (cmdLabel.equals("banreasons")) {
                 return handleBanReasons(sender, args);
+            } else if (cmdLabel.equals("baninfo")) {
+                return handleBanInfo(sender, args);
             }
 
             // /autobansync subcommands
@@ -754,6 +1028,9 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                     sender.sendMessage(Component.text("§7API-URL: §e" + plugin.getConfig().getString("api-url")));
                     break;
 
+                case "baninfo":
+                    return handleBanInfo(sender, args.length > 1 ? Arrays.copyOfRange(args, 1, args.length) : new String[0]);
+
                 case "help":
                 default:
                     sendHelp(sender);
@@ -788,20 +1065,27 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             String reasonKey = reasonResult.reasonKey;
             String duration = ""; // Permanent ban
 
+            // Generate local Ban-ID
+            String banId = plugin.getLocalBanDatabase().generateBanId();
+
             // Execute ban
             BanList banList = Bukkit.getBanList(BanList.Type.NAME);
             banList.addBan(nameToBan, finalReason, (Date) null, sender.getName());
 
+            // Save to local database
+            plugin.getLocalBanDatabase().saveBan(banId, nameToBan, uuidToBan, "ban", finalReason, sender.getName(),
+                    plugin.getConfig().getString("server-name", "In-Game"), null);
+
             if (target.isOnline() && target.getPlayer() != null) {
                 String kickMsg = plugin.getReasonConfigManager().formatMessage(
                         plugin.getReasonConfigManager().getMessage("kick-ban"),
-                        createPlaceholders(nameToBan, finalReason, duration, sender.getName(), plugin.getConfig().getString("server-name", "In-Game"), reasonKey, "ban")
+                        createPlaceholders(nameToBan, finalReason, duration, sender.getName(), plugin.getConfig().getString("server-name", "In-Game"), banId, "ban")
                 );
                 target.getPlayer().kick(Component.text(kickMsg));
             }
 
             // Broadcast
-            broadcastAction("broadcast-ban", nameToBan, finalReason, duration, sender.getName(), reasonKey, "ban");
+            broadcastAction("broadcast-ban", nameToBan, finalReason, duration, sender.getName(), banId, "ban");
 
             // Actionbar + Sound für alle Online-Spieler
             String actionbarMsg = plugin.getReasonConfigManager().formatMessage(
@@ -815,11 +1099,16 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
             // Send to API
             Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
-                plugin.getSyncService().getApiClient().sendBanToApi(nameToBan, uuidToBan, "ban", 0, finalReason);
+                boolean apiSuccess = plugin.getSyncService().getApiClient().sendBanToApi(nameToBan, uuidToBan, "ban", 0, finalReason);
+                if (apiSuccess) {
+                    // API-Sync erfolgreich, lokalen Eintrag aktualisieren
+                    // Note: API gibt keine entry_id zurück, daher markieren wir nur als synced
+                    plugin.getLocalBanDatabase().markApiSynced(banId, "synced");
+                }
             });
 
             // Success message to sender
-            sendMessage(sender, "ban-success", createPlaceholders(nameToBan, finalReason, duration, sender.getName(), plugin.getConfig().getString("server-name", "In-Game"), reasonKey, "ban"));
+            sendMessage(sender, "ban-success", createPlaceholders(nameToBan, finalReason, duration, sender.getName(), plugin.getConfig().getString("server-name", "In-Game"), banId, "ban"));
             return true;
         }
 
@@ -858,20 +1147,27 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             String finalReason = reasonResult.reason;
             String reasonKey = reasonResult.reasonKey;
 
+            // Generate local Ban-ID
+            String banId = plugin.getLocalBanDatabase().generateBanId();
+
             // Execute tempban
             BanList tempBanList = Bukkit.getBanList(BanList.Type.NAME);
             tempBanList.addBan(nameToTb, finalReason, expiry, sender.getName());
 
+            // Save to local database
+            plugin.getLocalBanDatabase().saveBan(banId, nameToTb, uuidToTb, "tempban", finalReason, sender.getName(),
+                    plugin.getConfig().getString("server-name", "In-Game"), expiry);
+
             if (target.isOnline() && target.getPlayer() != null) {
                 String kickMsg = plugin.getReasonConfigManager().formatMessage(
                         plugin.getReasonConfigManager().getMessage("kick-tempban"),
-                        createPlaceholders(nameToTb, finalReason, durationFormatted, sender.getName(), plugin.getConfig().getString("server-name", "In-Game"), reasonKey, "tempban")
+                        createPlaceholders(nameToTb, finalReason, durationFormatted, sender.getName(), plugin.getConfig().getString("server-name", "In-Game"), banId, "tempban")
                 );
                 target.getPlayer().kick(Component.text(kickMsg));
             }
 
             // Broadcast
-            broadcastAction("broadcast-tempban", nameToTb, finalReason, durationFormatted, sender.getName(), reasonKey, "tempban");
+            broadcastAction("broadcast-tempban", nameToTb, finalReason, durationFormatted, sender.getName(), banId, "tempban");
 
             // Actionbar + Sound für alle Online-Spieler
             String actionbarMsg = plugin.getReasonConfigManager().formatMessage(
@@ -885,11 +1181,14 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
             // Send to API
             Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
-                plugin.getSyncService().getApiClient().sendBanToApi(nameToTb, uuidToTb, "tempban", durationSeconds, finalReason);
+                boolean apiSuccess = plugin.getSyncService().getApiClient().sendBanToApi(nameToTb, uuidToTb, "tempban", durationSeconds, finalReason);
+                if (apiSuccess) {
+                    plugin.getLocalBanDatabase().markApiSynced(banId, "synced");
+                }
             });
 
             // Success message to sender
-            sendMessage(sender, "tempban-success", createPlaceholders(nameToTb, finalReason, durationFormatted, sender.getName(), plugin.getConfig().getString("server-name", "In-Game"), reasonKey, "tempban"));
+            sendMessage(sender, "tempban-success", createPlaceholders(nameToTb, finalReason, durationFormatted, sender.getName(), plugin.getConfig().getString("server-name", "In-Game"), banId, "tempban"));
             return true;
         }
 
@@ -927,13 +1226,23 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             String reasonKey = reasonResult.reasonKey;
             String duration = "Permanent";
 
+            // Generate local Ban-ID for mute
+            String banId = plugin.getLocalBanDatabase().generateBanId();
+
+            // Save to local database (mute only in API, no local mute system)
+            plugin.getLocalBanDatabase().saveBan(banId, nameToMute, uuidToMute, "mute", finalReason, sender.getName(),
+                    plugin.getConfig().getString("server-name", "In-Game"), null);
+
             // Execute mute (send to API only, no local mute system)
             Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
-                plugin.getSyncService().getApiClient().sendBanToApi(nameToMute, uuidToMute, "mute", 0, finalReason);
+                boolean apiSuccess = plugin.getSyncService().getApiClient().sendBanToApi(nameToMute, uuidToMute, "mute", 0, finalReason);
+                if (apiSuccess) {
+                    plugin.getLocalBanDatabase().markApiSynced(banId, "synced");
+                }
             });
 
             // Broadcast
-            broadcastAction("broadcast-mute", nameToMute, finalReason, duration, sender.getName(), reasonKey, "mute");
+            broadcastAction("broadcast-mute", nameToMute, finalReason, duration, sender.getName(), banId, "mute");
 
             // Actionbar + Sound für alle Online-Spieler
             String actionbarMsg = plugin.getReasonConfigManager().formatMessage(
@@ -946,7 +1255,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             }
 
             // Success message to sender
-            sendMessage(sender, "mute-success", createPlaceholders(nameToMute, finalReason, duration, sender.getName(), plugin.getConfig().getString("server-name", "In-Game"), reasonKey, "mute"));
+            sendMessage(sender, "mute-success", createPlaceholders(nameToMute, finalReason, duration, sender.getName(), plugin.getConfig().getString("server-name", "In-Game"), banId, "mute"));
             return true;
         }
 
@@ -1102,6 +1411,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             sender.sendMessage(Component.text("§e/ban <Spieler> [Grund] §7- Permanent bannen & syncen"));
             sender.sendMessage(Component.text("§e/tempban <Spieler> <Min> [Grund] §7- Temporär bannen & syncen"));
             sender.sendMessage(Component.text("§e/mute <Spieler> [Grund] §7- Mute an die API senden"));
+            sender.sendMessage(Component.text("§e/baninfo <Spieler|Ban-ID> §7- Ban-Informationen anzeigen"));
         }
 
         @Override
@@ -1183,10 +1493,31 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                 return completions;
             }
 
+            // /baninfo tab completion
+            if (cmdLabel.equals("baninfo")) {
+                if (args.length == 1) {
+                    // Player name completion (online + offline who have played before)
+                    String prefix = args[0].toLowerCase();
+                    for (Player p : Bukkit.getOnlinePlayers()) {
+                        if (p.getName().toLowerCase().startsWith(prefix)) {
+                            completions.add(p.getName());
+                        }
+                    }
+                    for (OfflinePlayer op : Bukkit.getOfflinePlayers()) {
+                        if (op.hasPlayedBefore() && op.getName() != null && op.getName().toLowerCase().startsWith(prefix)) {
+                            if (!completions.contains(op.getName())) {
+                                completions.add(op.getName());
+                            }
+                        }
+                    }
+                }
+                return completions;
+            }
+
             // /autobansync subcommands
             if (sender.hasPermission("autobansync.admin")) {
                 if (args.length == 1) {
-                    List.of("status", "sync", "reload", "ban", "tempban", "mute", "token", "help").forEach(sub -> {
+                    List.of("status", "sync", "reload", "ban", "tempban", "mute", "token", "baninfo", "help").forEach(sub -> {
                         if (sub.startsWith(args[0].toLowerCase())) completions.add(sub);
                     });
                 } else if (args.length == 2 && (args[0].equalsIgnoreCase("ban") || args[0].equalsIgnoreCase("tempban") || args[0].equalsIgnoreCase("mute"))) {
@@ -1210,6 +1541,21 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                     List.of("5m", "10m", "30m", "1h", "2h", "6h", "12h", "1d", "2d", "3d", "7d", "14d", "30d", "1w").forEach(duration -> {
                         if (duration.startsWith(prefix)) completions.add(duration);
                     });
+                } else if (args.length == 2 && args[0].equalsIgnoreCase("baninfo")) {
+                    // Player name completion for baninfo
+                    String prefix = args[1].toLowerCase();
+                    for (Player p : Bukkit.getOnlinePlayers()) {
+                        if (p.getName().toLowerCase().startsWith(prefix)) {
+                            completions.add(p.getName());
+                        }
+                    }
+                    for (OfflinePlayer op : Bukkit.getOfflinePlayers()) {
+                        if (op.hasPlayedBefore() && op.getName() != null && op.getName().toLowerCase().startsWith(prefix)) {
+                            if (!completions.contains(op.getName())) {
+                                completions.add(op.getName());
+                            }
+                        }
+                    }
                 } else if (args.length >= 3 && (args[0].equalsIgnoreCase("ban") || args[0].equalsIgnoreCase("tempban") || args[0].equalsIgnoreCase("mute"))) {
                     // Reason completion for /autobansync ban/tempban/mute subcommands - DEFAULT: show @-prefixed reasons
                     String lastArg = args[args.length - 1];
@@ -1264,6 +1610,65 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             } catch (Exception e) {
                 return -1;
             }
+        }
+
+        /**
+         * Handles the /baninfo command to show ban information
+         */
+        private boolean handleBanInfo(CommandSender sender, String[] args) {
+            if (!sender.hasPermission("autobansync.ban")) {
+                sendMessage(sender, "error-no-permission");
+                return true;
+            }
+            if (args.length < 1) {
+                sendMessage(sender, "usage-baninfo");
+                return true;
+            }
+
+            String query = args[0];
+            LocalBanDatabase.LocalBanEntry banEntry = null;
+
+            // Prüfen ob es eine Ban-ID ist (Format: ABS-YYYYMMDD-NNNN)
+            if (query.matches("ABS-\\d{8}-\\d{4}")) {
+                java.util.Optional<LocalBanDatabase.LocalBanEntry> entry = plugin.getLocalBanDatabase().getBanById(query);
+                if (entry.isPresent()) {
+                    banEntry = entry.get();
+                }
+            } else {
+                // Als Spielername/UUID behandeln
+                OfflinePlayer target = Bukkit.getOfflinePlayer(query);
+                String name = target.getName() != null ? target.getName() : query;
+                String uuid = target.hasPlayedBefore() ? target.getUniqueId().toString() : "";
+
+                java.util.Optional<LocalBanDatabase.LocalBanEntry> entry = plugin.getLocalBanDatabase().getLatestBanForPlayer(name, uuid);
+                if (entry.isPresent()) {
+                    banEntry = entry.get();
+                }
+            }
+
+            if (banEntry == null) {
+                sendMessage(sender, "baninfo-not-found", Map.of("player", query));
+                return true;
+            }
+
+            // Ban-Info anzeigen
+            String duration = banEntry.isPermanent() ? "Permanent" : formatDuration(
+                    (banEntry.expiresAt().getTime() - banEntry.createdAt().getTime()) / 1000
+            );
+            String apiSynced = banEntry.apiSynced() ? "§aJa" : "§cNein";
+
+            sendMessage(sender, "baninfo-header", Map.of("player", banEntry.playerName()));
+            sendMessage(sender, "baninfo-entry", Map.of(
+                    "id", banEntry.banId(),
+                    "type", banEntry.banType(),
+                    "reason", banEntry.reason(),
+                    "staff", banEntry.staffName(),
+                    "date", banEntry.createdAt().toLocalDateTime().format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss")),
+                    "server", banEntry.serverName(),
+                    "duration", duration,
+                    "api_synced", apiSynced
+            ));
+            return true;
         }
     }
 }
