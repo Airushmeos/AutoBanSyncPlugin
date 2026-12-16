@@ -1,6 +1,6 @@
 # AutoBanSync
 
-**AutoBanSync** ist ein hochleistungsfähiges, asynchrones Paper/Spigot-Plugin für Minecraft-Server (API-Version 1.21+), das deine lokale Server-Sperrliste automatisch mit einer zentralen REST-API / einem Webpanel synchronisiert. 
+**AutoBanSync** ist ein hochleistungsfähiges, asynchrones Paper-Plugin für Minecraft-Server (API-Version 1.21.11), das deine lokale Server-Sperrliste automatisch mit einer zentralen REST-API / einem Webpanel synchronisiert. 
 
 Es ermöglicht globale Moderation, indem es Sperren (Bans, Tempbans und Mutes) in Echtzeit vom Server an die API überträgt und regelmäßig die globale Liste abruft.
 
@@ -12,19 +12,21 @@ Es ermöglicht globale Moderation, indem es Sperren (Bans, Tempbans und Mutes) i
 * **Bi-direktionale Synchronisation:**
   * **Fetch:** Lädt externe Sperren automatisch in festgelegten Intervallen herunter und setzt sie lokal um.
   * **Push:** Ermöglicht das Bannen, temporäre Bannen und Muten direkt im Spiel mit automatischer Übertragung an die API.
-* **Befehlsunterstützung:** `/autobansync ban`, `tempban`, `mute`, `sync`, `status` u.v.m.
+* **Befehlsunterstützung:** `/autobansync` mit Subcommands sowie Standalone-Befehle `/ban`, `/tempban`, `/mute`.
 * **Präzises Entbannen (Unban-Sync):** Wenn ein Eintrag aus der API entfernt wird, wird der betroffene Spieler (falls er vom Plugin gebannt wurde) automatisch entbannt.
 * **Passby & Blacklist:**
   * **Passby-Liste:** Schützt bestimmte Spieler/UUIDs vor automatischen API-Sperren.
   * **Blacklist:** Kicked/Bannt gelistete Spieler direkt beim Betreten des Servers.
-* **Standard Java HTTP-Client:** Nutzt moderne Java 11+ Features ohne schwere externe Abhängigkeiten (nur Google Gson & Adventure API).
+* **Intelligente Tempban-Behandlung:** Ablaufdaten basieren auf dem ursprünglichen API-Timestamp, nicht auf dem Sync-Zeitpunkt – verhindert versehentliche Verlängerung bei jedem Sync.
+* **Actionbar-Benachrichtigungen & Sounds:** Visuelle und akustische Bestätigung bei Bans/Mutes für alle Online-Spieler.
+* **Standard Java HTTP-Client:** Nutzt moderne Java 21 Features ohne schwere externe Abhängigkeiten (nur Google Gson & Adventure API).
 
 ---
 
 ## Installation
 
 1. Lade die neueste `.jar`-Datei von AutoBanSync herunter.
-2. Platziere die Datei im `plugins/`-Ordner deines Minecraft-Servers (Paper 1.21.x wird empfohlen).
+2. Platziere die Datei im `plugins/`-Ordner deines Minecraft-Servers (Paper 1.21.11 wird empfohlen).
 3. Starte den Server einmalig neu, um die Konfigurationsdatei `config.yml` zu generieren.
 4. Öffne `plugins/AutoBanSync/config.yml` und trage deine API-Endpunkte sowie deinen API-Token ein.
 5. Führe `/autobansync reload` im Spiel oder in der Konsole aus.
@@ -64,17 +66,38 @@ blacklist-players: []
 
 ## Befehle & Rechte
 
+### Hauptbefehl: `/autobansync` (Alias: `/abs`)
+
 | Befehl | Beschreibung | Rechte |
 | :--- | :--- | :--- |
 | `/autobansync status` | Zeigt den aktuellen Status & Zeit des letzten Syncs an | `autobansync.admin` |
 | `/autobansync sync` | Führt sofort eine manuelle Synchronisation aus | `autobansync.admin` |
 | `/autobansync reload` | Lädt die `config.yml` neu und startet den Timer neu | `autobansync.admin` |
-| `/autobansync ban <Spieler> [Grund]` | Bannt einen Spieler permanent & sendet ihn an die API | `autobansync.admin` |
-| `/autobansync tempban <Spieler> <Min> [Grund]` | Bannt einen Spieler temporär & sendet ihn an die API | `autobansync.admin` |
-| `/autobansync mute <Spieler> [Grund]` | Synchronisiert einen Mute-Eintrag an die API | `autobansync.admin` |
+| `/autobansync ban <Spieler> [Grund]` | Bannt einen Spieler permanent & sendet ihn an die API | `autobansync.ban` |
+| `/autobansync tempban <Spieler> <Dauer> [Grund]` | Bannt einen Spieler temporär & sendet ihn an die API | `autobansync.ban` |
+| `/autobansync mute <Spieler> [Grund]` | Synchronisiert einen Mute-Eintrag an die API | `autobansync.mute` |
 | `/autobansync token` | Zeigt Informationen zur aktuellen API-Konfiguration | `autobansync.admin` |
+| `/autobansync help` | Zeigt diese Hilfe an | `autobansync.admin` |
 
-> **Berechtigung:** `autobansync.admin` (Standardmäßig für Operatoren / OP)
+### Standalone-Befehle (kurz & direkt)
+
+| Befehl | Beschreibung | Rechte |
+| :--- | :--- | :--- |
+| `/ban <Spieler> [Grund]` | Permanent bannen & an API syncen | `autobansync.ban` |
+| `/tempban <Spieler> <Dauer> [Grund]` | Temporär bannen & an API syncen | `autobansync.ban` |
+| `/mute <Spieler> [Grund]` | Mute an die API senden | `autobansync.mute` |
+
+> **Berechtigungen:**
+> - `autobansync.admin` – Vollzugriff (Standard: OP)
+> - `autobansync.ban` – Bannen erlauben (Standard: OP)
+> - `autobansync.mute` – Muten erlauben (Standard: OP)
+
+### Dauer-Formate für Tempbans
+- `5m` – 5 Minuten
+- `2h` – 2 Stunden  
+- `3d` – 3 Tage
+- `1w` – 1 Woche
+- `30s` – 30 Sekunden
 
 ---
 
@@ -101,6 +124,16 @@ Erwartetes JSON-Format der API:
 }
 ```
 
+**Felder:**
+- `uuid` – UUID des Spielers (optional, aber empfohlen)
+- `username` – Spielername (erforderlich)
+- `reason` – Ban-Grund
+- `timestamp` – Unix-Timestamp (Millisekunden) wann der Ban erstellt wurde
+- `entry_id` – Eindeutige ID des Eintrags in der API
+- `ban_type` – `ban`, `tempban` oder `mute`
+- `duration_seconds` – Dauer in Sekunden (0 = permanent)
+- `server_name` – Ursprungsserver (informativ)
+
 ### 2. Ban Erstellen (`POST` auf `api-create-url`)
 Das Plugin sendet folgende JSON-Struktur mit einem optionalen `Authorization: Bearer <token>` Header:
 ```json
@@ -118,11 +151,25 @@ Das Plugin sendet folgende JSON-Struktur mit einem optionalen `Authorization: Be
 
 ## Kompilieren & Bauen
 
-Das Projekt kann einfach mit **Gradle** gebaut werden:
+Das Projekt wird mit **Maven** gebaut (Java 21 erforderlich):
 
 ```bash
 git clone https://github.com/Airushmeos/AutoBanSync.git
 cd AutoBanSync
-./gradlew build
+mvn clean package
 ```
-Die fertige `.jar`-Datei befindet sich anschließend unter `build/libs/`.
+Die fertige `.jar`-Datei befindet sich anschließend unter `target/`.
+
+---
+
+## Changelog
+
+### v1.1.6 (Aktuell)
+- Paper API 1.21.11 Support
+- Java 21 Baseline
+- Maven Build System
+- Verbesserte Tempban-Logik (API-Timestamp-basierte Expiry-Berechnung)
+- Actionbar-Benachrichtigungen & Sounds bei Bans/Mutes
+- Standalone-Befehle `/ban`, `/tempban`, `/mute`
+- Automatisches Unbannen bei API-Eintrag-Entfernung
+- Passby- & Blacklist-Support
