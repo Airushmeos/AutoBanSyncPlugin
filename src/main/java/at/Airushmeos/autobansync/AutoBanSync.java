@@ -173,7 +173,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                 payload.put("ban_type", banType);
                 payload.put("duration_seconds", durationSeconds);
                 payload.put("reason", reason);
-                payload.put("server_name", "In-Game");
+                payload.put("server_name", plugin.getConfig().getString("server-name", "In-Game"));
 
                 String jsonBody = gson.toJson(payload);
 
