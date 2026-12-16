@@ -14,15 +14,19 @@ commands:
   ban:
     description: Spieler permanent bannen und an API syncen
     permission: autobansync.ban
-    usage: /ban <Spieler> [Grund]
+    usage: /ban <Spieler> [@Grund|Grund]
   tempban:
     description: Spieler temporär bannen und an API syncen
     permission: autobansync.ban
-    usage: /tempban <Spieler> <Minuten> [Grund]
+    usage: /tempban <Spieler> <Dauer> [@Grund|Grund]
   mute:
     description: Spieler muten und an API syncen
     permission: autobansync.mute
-    usage: /mute <Spieler> [Grund]
+    usage: /mute <Spieler> [@Grund|Grund]
+  banreasons:
+    description: Verwaltet vordefinierte Moderationsgründe
+    permission: autobansync.admin
+    usage: /banreasons <list|reload>
 permissions:
   autobansync.admin:
     description: Erlaubt die Steuerung und Verwaltung von AutoBanSync
