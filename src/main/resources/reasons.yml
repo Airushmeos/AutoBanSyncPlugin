@@ -1,0 +1,122 @@
+# AdvancedBan-ähnliches Reason-System für AutoBanSync
+# Jeder Grund kann individuell für ban, tempban und mute konfiguriert werden.
+# Unterstützte Platzhalter in reason-Nachrichten: {player}, {staff}, {date}, {server}, {id}, {type}, {duration}
+
+reasons:
+  Hacking:
+    display-name: "&cHacking"
+    ban:
+      enabled: true
+      reason: "&cVerwendung unerlaubter Modifikationen"
+    tempban:
+      enabled: true
+      reason: "&cVerwendung unerlaubter Modifikationen"
+      duration: "30d"
+    mute:
+      enabled: false
+
+  Beleidigung:
+    display-name: "&6Beleidigung"
+    ban:
+      enabled: false
+    tempban:
+      enabled: false
+    mute:
+      enabled: true
+      reason: "&cBeleidigung anderer Spieler"
+
+  Spam:
+    display-name: "&eSpam"
+    ban:
+      enabled: false
+    tempban:
+      enabled: false
+    mute:
+      enabled: true
+      reason: "&eWiederholter Spam im Chat"
+
+  Griefing:
+    display-name: "&cGriefing"
+    ban:
+      enabled: true
+      reason: "&cZerstörung fremder Bauwerke"
+    tempban:
+      enabled: true
+      reason: "&cZerstörung fremder Bauwerke"
+      duration: "7d"
+    mute:
+      enabled: false
+
+  Werbung:
+    display-name: "&dWerbung"
+    ban:
+      enabled: true
+      reason: "&cUnautorisierte Werbung für andere Server"
+    tempban:
+      enabled: true
+      reason: "&cUnautorisierte Werbung für andere Server"
+      duration: "14d"
+    mute:
+      enabled: true
+      reason: "&cUnautorisierte Werbung im Chat"
+
+  Bugusing:
+    display-name: "&cBugusing"
+    ban:
+      enabled: true
+      reason: "&cAusnutzen von Server-Bugs"
+    tempban:
+      enabled: true
+      reason: "&cAusnutzen von Server-Bugs"
+      duration: "14d"
+    mute:
+      enabled: false
+
+  Team-Beleidigung:
+    display-name: "&4Team-Beleidigung"
+    ban:
+      enabled: true
+      reason: "&cBeleidigung von Team-Mitgliedern"
+    tempban:
+      enabled: true
+      reason: "&cBeleidigung von Team-Mitgliedern"
+      duration: "7d"
+    mute:
+      enabled: true
+      reason: "&cBeleidigung von Team-Mitgliedern im Chat"
+
+  Unangemessener-Name:
+    display-name: "&cUnangemessener Name"
+    ban:
+      enabled: true
+      reason: "&cVerstößt gegen Namensrichtlinien"
+    tempban:
+      enabled: true
+      reason: "&cVerstößt gegen Namensrichtlinien"
+      duration: "30d"
+    mute:
+      enabled: false
+
+  Skin:
+    display-name: "&cUnangemessener Skin"
+    ban:
+      enabled: true
+      reason: "&cVerstößt gegen Skin-Richtlinien"
+    tempban:
+      enabled: true
+      reason: "&cVerstößt gegen Skin-Richtlinien"
+      duration: "30d"
+    mute:
+      enabled: false
+
+  VPN:
+    display-name: "&cVPN / Proxy"
+    ban:
+      enabled: true
+      reason: "&cVerwendung von VPN/Proxy verboten"
+    tempban:
+      enabled: true
+      reason: "&cVerwendung von VPN/Proxy verboten"
+      duration: "1d"
+    mute:
+      enabled: false

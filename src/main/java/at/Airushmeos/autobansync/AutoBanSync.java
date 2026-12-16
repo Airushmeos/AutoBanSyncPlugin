@@ -24,17 +24,308 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
+import java.util.regex.Pattern;
 
 public final class AutoBanSync extends JavaPlugin implements Listener {
 
+    // ============ Reason System Models ============
+
+    /**
+     * Represents a single reason configuration for a specific action (ban/tempban/mute)
+     */
+    public static class ReasonAction {
+        private boolean enabled = false;
+        private String reason = "";
+        private String duration = "";
+
+        public boolean isEnabled() { return enabled; }
+        public void setEnabled(boolean enabled) { this.enabled = enabled; }
+        public String getReason() { return reason; }
+        public void setReason(String reason) { this.reason = reason; }
+        public String getDuration() { return duration; }
+        public void setDuration(String duration) { this.duration = duration; }
+    }
+
+    /**
+     * Represents a complete reason entry with configurations for all three actions
+     */
+    public static class Reason {
+        private String key;
+        private String displayName;
+        private ReasonAction ban = new ReasonAction();
+        private ReasonAction tempban = new ReasonAction();
+        private ReasonAction mute = new ReasonAction();
+
+        public String getKey() { return key; }
+        public void setKey(String key) { this.key = key; }
+        public String getDisplayName() { return displayName; }
+        public void setDisplayName(String displayName) { this.displayName = displayName; }
+        public ReasonAction getBan() { return ban; }
+        public void setBan(ReasonAction ban) { this.ban = ban; }
+        public ReasonAction getTempban() { return tempban; }
+        public void setTempban(ReasonAction tempban) { this.tempban = tempban; }
+        public ReasonAction getMute() { return mute; }
+        public void setMute(ReasonAction mute) { this.mute = mute; }
+
+        public ReasonAction getAction(String actionType) {
+            return switch (actionType.toLowerCase()) {
+                case "ban" -> ban;
+                case "tempban" -> tempban;
+                case "mute" -> mute;
+                default -> null;
+            };
+        }
+
+        public boolean isEnabledFor(String actionType) {
+            ReasonAction action = getAction(actionType);
+            return action != null && action.isEnabled();
+        }
+
+        public String getReasonFor(String actionType) {
+            ReasonAction action = getAction(actionType);
+            return action != null ? action.getReason() : "";
+        }
+
+        public String getDurationFor(String actionType) {
+            ReasonAction action = getAction(actionType);
+            return action != null ? action.getDuration() : "";
+        }
+    }
+
+    /**
+     * Manages loading and accessing reasons.yml and messages.yml
+     */
+    public static class ReasonConfigManager {
+        private final AutoBanSync plugin;
+        private final Map<String, Reason> reasons = new ConcurrentHashMap<>();
+        private final Map<String, String> messages = new ConcurrentHashMap<>();
+        private final Map<String, List<String>> multiLineMessages = new ConcurrentHashMap<>();
+
+        private static final Pattern HEX_PATTERN = Pattern.compile("&#([A-Fa-f0-9]{6})");
+        private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss");
+
+        public ReasonConfigManager(AutoBanSync plugin) {
+            this.plugin = plugin;
+            loadConfigs();
+        }
+
+        public void loadConfigs() {
+            reasons.clear();
+            messages.clear();
+            multiLineMessages.clear();
+
+            loadReasons();
+            loadMessages();
+        }
+
+        private void loadReasons() {
+            if (!plugin.getDataFolder().toPath().resolve("reasons.yml").toFile().exists()) {
+                plugin.saveResource("reasons.yml", false);
+            }
+
+            org.bukkit.configuration.file.YamlConfiguration reasonsConfig =
+                    org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(
+                            plugin.getDataFolder().toPath().resolve("reasons.yml").toFile()
+                    );
+
+            org.bukkit.configuration.ConfigurationSection reasonsSection = reasonsConfig.getConfigurationSection("reasons");
+            if (reasonsSection == null) {
+                plugin.getLogger().warning("Keine 'reasons' Sektion in reasons.yml gefunden!");
+                return;
+            }
+
+            for (String key : reasonsSection.getKeys(false)) {
+                org.bukkit.configuration.ConfigurationSection reasonSection = reasonsSection.getConfigurationSection(key);
+                if (reasonSection == null) continue;
+
+                Reason reason = new Reason();
+                reason.setKey(key);
+                reason.setDisplayName(colorize(reasonSection.getString("display-name", key)));
+
+                // Load ban config
+                org.bukkit.configuration.ConfigurationSection banSection = reasonSection.getConfigurationSection("ban");
+                if (banSection != null) {
+                    ReasonAction banAction = new ReasonAction();
+                    banAction.setEnabled(banSection.getBoolean("enabled", false));
+                    banAction.setReason(colorize(banSection.getString("reason", "")));
+                    banAction.setDuration(banSection.getString("duration", ""));
+                    reason.setBan(banAction);
+                }
+
+                // Load tempban config
+                org.bukkit.configuration.ConfigurationSection tempbanSection = reasonSection.getConfigurationSection("tempban");
+                if (tempbanSection != null) {
+                    ReasonAction tempbanAction = new ReasonAction();
+                    tempbanAction.setEnabled(tempbanSection.getBoolean("enabled", false));
+                    tempbanAction.setReason(colorize(tempbanSection.getString("reason", "")));
+                    tempbanAction.setDuration(tempbanSection.getString("duration", ""));
+                    reason.setTempban(tempbanAction);
+                }
+
+                // Load mute config
+                org.bukkit.configuration.ConfigurationSection muteSection = reasonSection.getConfigurationSection("mute");
+                if (muteSection != null) {
+                    ReasonAction muteAction = new ReasonAction();
+                    muteAction.setEnabled(muteSection.getBoolean("enabled", false));
+                    muteAction.setReason(colorize(muteSection.getString("reason", "")));
+                    muteAction.setDuration(muteSection.getString("duration", ""));
+                    reason.setMute(muteAction);
+                }
+
+                reasons.put(key.toLowerCase(), reason);
+            }
+
+            plugin.getLogger().info("Geladene Gründe: " + reasons.size());
+        }
+
+        private void loadMessages() {
+            if (!plugin.getDataFolder().toPath().resolve("messages.yml").toFile().exists()) {
+                plugin.saveResource("messages.yml", false);
+            }
+
+            org.bukkit.configuration.file.YamlConfiguration messagesConfig =
+                    org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(
+                            plugin.getDataFolder().toPath().resolve("messages.yml").toFile()
+                    );
+
+            org.bukkit.configuration.ConfigurationSection messagesSection = messagesConfig.getConfigurationSection("messages");
+            if (messagesSection == null) {
+                plugin.getLogger().warning("Keine 'messages' Sektion in messages.yml gefunden!");
+                return;
+            }
+
+            for (String key : messagesSection.getKeys(false)) {
+                Object value = messagesSection.get(key);
+                if (value instanceof List<?> list) {
+                    List<String> lines = new ArrayList<>();
+                    for (Object obj : list) {
+                        if (obj instanceof String s) {
+                            lines.add(colorize(s));
+                        }
+                    }
+                    multiLineMessages.put(key, lines);
+                } else if (value instanceof String s) {
+                    messages.put(key, colorize(s));
+                }
+            }
+
+            plugin.getLogger().info("Geladene Nachrichten: " + messages.size() + " (einzeilig) + " + multiLineMessages.size() + " (mehrzeilig)");
+        }
+
+        public void reload() {
+            loadConfigs();
+        }
+
+        public Reason getReason(String key) {
+            return reasons.get(key.toLowerCase());
+        }
+
+        public Collection<Reason> getAllReasons() {
+            return reasons.values();
+        }
+
+        public List<Reason> getReasonsForAction(String actionType) {
+            return reasons.values().stream()
+                    .filter(r -> r.isEnabledFor(actionType))
+                    .toList();
+        }
+
+        public String getMessage(String key) {
+            return messages.getOrDefault(key, "");
+        }
+
+        public List<String> getMultiLineMessage(String key) {
+            return multiLineMessages.getOrDefault(key, List.of());
+        }
+
+        public String formatMessage(String template, Map<String, String> placeholders) {
+            String result = template;
+            for (Map.Entry<String, String> entry : placeholders.entrySet()) {
+                result = result.replace("{" + entry.getKey() + "}", entry.getValue());
+            }
+            return result;
+        }
+
+        public List<String> formatMultiLineMessage(String key, Map<String, String> placeholders) {
+            List<String> lines = getMultiLineMessage(key);
+            List<String> result = new ArrayList<>();
+            for (String line : lines) {
+                result.add(formatMessage(line, placeholders));
+            }
+            return result;
+        }
+
+        public void sendMessage(CommandSender sender, String key, Map<String, String> placeholders) {
+            List<String> lines = getMultiLineMessage(key);
+            if (!lines.isEmpty()) {
+                for (String line : lines) {
+                    sender.sendMessage(net.kyori.adventure.text.Component.text(formatMessage(line, placeholders)));
+                }
+            } else {
+                String msg = getMessage(key);
+                if (!msg.isEmpty()) {
+                    sender.sendMessage(net.kyori.adventure.text.Component.text(formatMessage(msg, placeholders)));
+                }
+            }
+        }
+
+        public void broadcastMessage(String key, Map<String, String> placeholders) {
+            List<String> lines = getMultiLineMessage(key);
+            if (!lines.isEmpty()) {
+                for (Player p : Bukkit.getOnlinePlayers()) {
+                    for (String line : lines) {
+                        p.sendMessage(net.kyori.adventure.text.Component.text(formatMessage(line, placeholders)));
+                    }
+                }
+            } else {
+                String msg = getMessage(key);
+                if (!msg.isEmpty()) {
+                    for (Player p : Bukkit.getOnlinePlayers()) {
+                        p.sendMessage(net.kyori.adventure.text.Component.text(formatMessage(msg, placeholders)));
+                    }
+                }
+            }
+        }
+
+        private String colorize(String input) {
+            if (input == null) return "";
+            // Convert hex colors &#RRGGBB
+            String result = HEX_PATTERN.matcher(input).replaceAll(m -> "§x§" +
+                    m.group(1).chars().mapToObj(c -> "§" + (char) c).reduce("", String::concat));
+            // Convert legacy color codes & to §
+            return result.replace('&', '§');
+        }
+
+        public Map<String, String> createPlaceholders(String player, String reason, String duration,
+                                                       String staff, String server, String id, String type) {
+            Map<String, String> placeholders = new HashMap<>();
+            placeholders.put("player", player);
+            placeholders.put("reason", reason);
+            placeholders.put("duration", duration);
+            placeholders.put("staff", staff);
+            placeholders.put("date", java.time.LocalDateTime.now().format(DATE_FORMATTER));
+            placeholders.put("server", server);
+            placeholders.put("id", id);
+            placeholders.put("type", type);
+            placeholders.put("prefix", getMessage("prefix"));
+            return placeholders;
+        }
+    }
+
     private SyncService syncService;
     private BukkitTask syncTask;
+    private ReasonConfigManager reasonConfigManager;
 
     @Override
     public void onEnable() {
         saveDefaultConfig();
+
+        // Initialize ReasonConfigManager (loads reasons.yml and messages.yml)
+        this.reasonConfigManager = new ReasonConfigManager(this);
 
         this.syncService = new SyncService(this);
 
@@ -46,7 +337,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             getCommand("autobansync").setTabCompleter(cmdHandler);
         }
         // Standalone commands registrieren
-        for (String cmdName : List.of("ban", "tempban", "mute")) {
+        for (String cmdName : List.of("ban", "tempban", "mute", "banreasons")) {
             if (getCommand(cmdName) != null) {
                 getCommand(cmdName).setExecutor(cmdHandler);
                 getCommand(cmdName).setTabCompleter(cmdHandler);
@@ -86,6 +377,10 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
     public SyncService getSyncService() {
         return syncService;
+    }
+
+    public ReasonConfigManager getReasonConfigManager() {
+        return reasonConfigManager;
     }
 
     @EventHandler
@@ -400,13 +695,15 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         public boolean onCommand(@NotNull CommandSender sender, @NotNull Command command, @NotNull String label, @NotNull String[] args) {
             String cmdLabel = label.toLowerCase();
 
-            // Standalone commands: /ban, /tempban, /mute
+            // Standalone commands: /ban, /tempban, /mute, /banreasons
             if (cmdLabel.equals("ban")) {
                 return handleBan(sender, args);
             } else if (cmdLabel.equals("tempban")) {
                 return handleTempBan(sender, args);
             } else if (cmdLabel.equals("mute")) {
                 return handleMute(sender, args);
+            } else if (cmdLabel.equals("banreasons")) {
+                return handleBanReasons(sender, args);
             }
 
             // /autobansync subcommands
@@ -465,85 +762,132 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
         private boolean handleBan(CommandSender sender, String[] args) {
             if (!sender.hasPermission("autobansync.ban")) {
-                sender.sendMessage(Component.text("§cDazu hast du keine Berechtigung."));
+                sendMessage(sender, "error-no-permission");
                 return true;
             }
             if (args.length < 1) {
-                sender.sendMessage(Component.text("§cVerwendung: /ban <Spieler> [Grund]"));
+                sendMessage(sender, "usage-ban");
                 return true;
             }
+
             String targetName = args[0];
-            String banReason = args.length > 1 ? String.join(" ", Arrays.copyOfRange(args, 1, args.length)) : "Kein Grund angegeben";
+            OfflinePlayer target = Bukkit.getOfflinePlayer(targetName);
+            String nameToBan = target.getName() != null ? target.getName() : targetName;
+            String uuidToBan = target.hasPlayedBefore() ? target.getUniqueId().toString() : "";
 
-            OfflinePlayer targetBan = Bukkit.getOfflinePlayer(targetName);
-            String nameToBan = targetBan.getName() != null ? targetBan.getName() : targetName;
-            // Für nie-gejointete Spieler: UUID leer lassen (API muss damit umgehen können)
-            String uuidToBan = targetBan.hasPlayedBefore() ? targetBan.getUniqueId().toString() : "";
-
-            BanList banList = Bukkit.getBanList(BanList.Type.NAME);
-            banList.addBan(nameToBan, banReason, (Date) null, sender.getName());
-            if (targetBan.isOnline() && targetBan.getPlayer() != null) {
-                targetBan.getPlayer().kick(Component.text("Du wurdest gebannt: " + banReason));
+            // Parse reason (support @reason syntax)
+            String reasonInput = args.length > 1 ? String.join(" ", Arrays.copyOfRange(args, 1, args.length)) : "";
+            ReasonResult reasonResult = parseReason(reasonInput, "ban", sender);
+            if (!reasonResult.success) {
+                return true; // Error message already sent
             }
 
+            String finalReason = reasonResult.reason;
+            String reasonKey = reasonResult.reasonKey;
+            String duration = ""; // Permanent ban
+
+            // Execute ban
+            BanList banList = Bukkit.getBanList(BanList.Type.NAME);
+            banList.addBan(nameToBan, finalReason, (Date) null, sender.getName());
+
+            if (target.isOnline() && target.getPlayer() != null) {
+                String kickMsg = plugin.getReasonConfigManager().formatMessage(
+                        plugin.getReasonConfigManager().getMessage("kick-ban"),
+                        createPlaceholders(nameToBan, finalReason, duration, sender.getName(), plugin.getConfig().getString("server-name", "In-Game"), reasonKey, "ban")
+                );
+                target.getPlayer().kick(Component.text(kickMsg));
+            }
+
+            // Broadcast
+            broadcastAction("broadcast-ban", nameToBan, finalReason, duration, sender.getName(), reasonKey, "ban");
+
             // Actionbar + Sound für alle Online-Spieler
-            String actionbarMsg = "§aSpieler §e" + nameToBan + " §awurde permanent gebannt";
+            String actionbarMsg = plugin.getReasonConfigManager().formatMessage(
+                    "&aSpieler &e{player} &awurde permanent gebannt",
+                    Map.of("player", nameToBan)
+            );
             for (Player p : Bukkit.getOnlinePlayers()) {
                 p.sendActionBar(Component.text(actionbarMsg));
                 p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_PLING, 1.0f, 1.0f);
             }
 
+            // Send to API
             Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
-                plugin.getSyncService().getApiClient().sendBanToApi(nameToBan, uuidToBan, "ban", 0, banReason);
+                plugin.getSyncService().getApiClient().sendBanToApi(nameToBan, uuidToBan, "ban", 0, finalReason);
             });
 
-            sender.sendMessage(Component.text("§aSpieler " + nameToBan + " wurde permanent gebannt und an die API gesynct."));
+            // Success message to sender
+            sendMessage(sender, "ban-success", createPlaceholders(nameToBan, finalReason, duration, sender.getName(), plugin.getConfig().getString("server-name", "In-Game"), reasonKey, "ban"));
             return true;
         }
 
         private boolean handleTempBan(CommandSender sender, String[] args) {
             if (!sender.hasPermission("autobansync.ban")) {
-                sender.sendMessage(Component.text("§cDazu hast du keine Berechtigung."));
+                sendMessage(sender, "error-no-permission");
                 return true;
             }
             if (args.length < 2) {
-                sender.sendMessage(Component.text("§cVerwendung: /tempban <Spieler> <Dauer> [Grund]"));
-                sender.sendMessage(Component.text("§7Dauer-Formate: §e5m §7(Minuten), §e2h §7(Stunden), §e3d §7(Tage), §e1w §7(Wochen)"));
-                sender.sendMessage(Component.text("§7Beispiel: §e/tempban Spieler 1d Cheaten"));
+                sendMessage(sender, "usage-tempban");
+                sendMessage(sender, "info-duration-format");
                 return true;
             }
+
             String tbTarget = args[0];
+            OfflinePlayer target = Bukkit.getOfflinePlayer(tbTarget);
+            String nameToTb = target.getName() != null ? target.getName() : tbTarget;
+            String uuidToTb = target.hasPlayedBefore() ? target.getUniqueId().toString() : "";
+
+            // Parse duration
             long durationSeconds = parseDuration(args[1]);
             if (durationSeconds <= 0) {
-                sender.sendMessage(Component.text("§cUngültige Dauer. Formate: 5m, 2h, 3d, 1w"));
+                sendMessage(sender, "error-invalid-duration");
                 return true;
             }
-            String tbReason = args.length > 2 ? String.join(" ", Arrays.copyOfRange(args, 2, args.length)) : "Zeitlicher Bann";
+            String durationFormatted = formatDuration(durationSeconds);
             Date expiry = Date.from(Instant.now().plusSeconds(durationSeconds));
 
-            OfflinePlayer targetTb = Bukkit.getOfflinePlayer(tbTarget);
-            String nameToTb = targetTb.getName() != null ? targetTb.getName() : tbTarget;
-            // Für nie-gejointete Spieler: UUID leer lassen
-            String uuidToTb = targetTb.hasPlayedBefore() ? targetTb.getUniqueId().toString() : "";
-
-            BanList tempBanList = Bukkit.getBanList(BanList.Type.NAME);
-            tempBanList.addBan(nameToTb, tbReason, expiry, sender.getName());
-            if (targetTb.isOnline() && targetTb.getPlayer() != null) {
-                targetTb.getPlayer().kick(Component.text("Temporär gebannt für " + formatDuration(durationSeconds) + "."));
+            // Parse reason (support @reason syntax)
+            String reasonInput = args.length > 2 ? String.join(" ", Arrays.copyOfRange(args, 2, args.length)) : "";
+            ReasonResult reasonResult = parseReason(reasonInput, "tempban", sender);
+            if (!reasonResult.success) {
+                return true; // Error message already sent
             }
 
+            String finalReason = reasonResult.reason;
+            String reasonKey = reasonResult.reasonKey;
+
+            // Execute tempban
+            BanList tempBanList = Bukkit.getBanList(BanList.Type.NAME);
+            tempBanList.addBan(nameToTb, finalReason, expiry, sender.getName());
+
+            if (target.isOnline() && target.getPlayer() != null) {
+                String kickMsg = plugin.getReasonConfigManager().formatMessage(
+                        plugin.getReasonConfigManager().getMessage("kick-tempban"),
+                        createPlaceholders(nameToTb, finalReason, durationFormatted, sender.getName(), plugin.getConfig().getString("server-name", "In-Game"), reasonKey, "tempban")
+                );
+                target.getPlayer().kick(Component.text(kickMsg));
+            }
+
+            // Broadcast
+            broadcastAction("broadcast-tempban", nameToTb, finalReason, durationFormatted, sender.getName(), reasonKey, "tempban");
+
             // Actionbar + Sound für alle Online-Spieler
-            String actionbarMsg = "§aSpieler §e" + nameToTb + " §awurde für §e" + formatDuration(durationSeconds) + " §agebannt";
+            String actionbarMsg = plugin.getReasonConfigManager().formatMessage(
+                    "&aSpieler &e{player} &awurde für &e{duration} &agebannt",
+                    Map.of("player", nameToTb, "duration", durationFormatted)
+            );
             for (Player p : Bukkit.getOnlinePlayers()) {
                 p.sendActionBar(Component.text(actionbarMsg));
                 p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_PLING, 1.0f, 1.0f);
             }
 
+            // Send to API
             Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
-                plugin.getSyncService().getApiClient().sendBanToApi(nameToTb, uuidToTb, "tempban", durationSeconds, tbReason);
+                plugin.getSyncService().getApiClient().sendBanToApi(nameToTb, uuidToTb, "tempban", durationSeconds, finalReason);
             });
 
-            sender.sendMessage(Component.text("§aSpieler " + nameToTb + " wurde für " + formatDuration(durationSeconds) + " gebannt und an die API gesynct."));
+            // Success message to sender
+            sendMessage(sender, "tempban-success", createPlaceholders(nameToTb, finalReason, durationFormatted, sender.getName(), plugin.getConfig().getString("server-name", "In-Game"), reasonKey, "tempban"));
             return true;
         }
 
@@ -557,34 +901,190 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
         private boolean handleMute(CommandSender sender, String[] args) {
             if (!sender.hasPermission("autobansync.mute")) {
-                sender.sendMessage(Component.text("§cDazu hast du keine Berechtigung."));
+                sendMessage(sender, "error-no-permission");
                 return true;
             }
             if (args.length < 1) {
-                sender.sendMessage(Component.text("§cVerwendung: /mute <Spieler> [Grund]"));
+                sendMessage(sender, "usage-mute");
                 return true;
             }
+
             String muteTarget = args[0];
-            String muteReason = args.length > 1 ? String.join(" ", Arrays.copyOfRange(args, 1, args.length)) : "Kein Grund angegeben";
+            OfflinePlayer target = Bukkit.getOfflinePlayer(muteTarget);
+            String nameToMute = target.getName() != null ? target.getName() : muteTarget;
+            String uuidToMute = target.hasPlayedBefore() ? target.getUniqueId().toString() : "";
 
-            OfflinePlayer targetMute = Bukkit.getOfflinePlayer(muteTarget);
-            String nameToMute = targetMute.getName() != null ? targetMute.getName() : muteTarget;
-            // Für nie-gejointete Spieler: UUID leer lassen
-            String uuidToMute = targetMute.hasPlayedBefore() ? targetMute.getUniqueId().toString() : "";
+            // Parse reason (support @reason syntax)
+            String reasonInput = args.length > 1 ? String.join(" ", Arrays.copyOfRange(args, 1, args.length)) : "";
+            ReasonResult reasonResult = parseReason(reasonInput, "mute", sender);
+            if (!reasonResult.success) {
+                return true; // Error message already sent
+            }
 
+            String finalReason = reasonResult.reason;
+            String reasonKey = reasonResult.reasonKey;
+            String duration = "Permanent";
+
+            // Execute mute (send to API only, no local mute system)
             Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
-                plugin.getSyncService().getApiClient().sendBanToApi(nameToMute, uuidToMute, "mute", 0, muteReason);
+                plugin.getSyncService().getApiClient().sendBanToApi(nameToMute, uuidToMute, "mute", 0, finalReason);
             });
 
+            // Broadcast
+            broadcastAction("broadcast-mute", nameToMute, finalReason, duration, sender.getName(), reasonKey, "mute");
+
             // Actionbar + Sound für alle Online-Spieler
-            String actionbarMsg = "§aSpieler §e" + nameToMute + " §awurde gemutet";
+            String actionbarMsg = plugin.getReasonConfigManager().formatMessage(
+                    "&aSpieler &e{player} &awurde gemutet",
+                    Map.of("player", nameToMute)
+            );
             for (Player p : Bukkit.getOnlinePlayers()) {
                 p.sendActionBar(Component.text(actionbarMsg));
                 p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_PLING, 1.0f, 1.0f);
             }
 
-            sender.sendMessage(Component.text("§aMute für " + nameToMute + " wurde an die API gesynct."));
+            // Success message to sender
+            sendMessage(sender, "mute-success", createPlaceholders(nameToMute, finalReason, duration, sender.getName(), plugin.getConfig().getString("server-name", "In-Game"), reasonKey, "mute"));
             return true;
+        }
+
+        /**
+         * Parses a reason input, supporting @reason syntax for predefined reasons
+         */
+        private ReasonResult parseReason(String input, String actionType, CommandSender sender) {
+            ReasonConfigManager reasonManager = plugin.getReasonConfigManager();
+
+            if (input != null && input.startsWith("@")) {
+                // Predefined reason syntax: @ReasonName
+                String reasonKey = input.substring(1).trim();
+                Reason reason = reasonManager.getReason(reasonKey);
+
+                if (reason == null) {
+                    sendMessage(sender, "error-reason-not-found", Map.of("reason", reasonKey));
+                    return new ReasonResult(false, "", "");
+                }
+
+                if (!reason.isEnabledFor(actionType)) {
+                    sendMessage(sender, "error-reason-disabled", Map.of("type", actionType));
+                    return new ReasonResult(false, "", "");
+                }
+
+                String configuredReason = reason.getReasonFor(actionType);
+                if (configuredReason == null || configuredReason.isEmpty()) {
+                    sendMessage(sender, "error-invalid-reason");
+                    return new ReasonResult(false, "", "");
+                }
+
+                return new ReasonResult(true, configuredReason, reasonKey);
+            } else {
+                // Manual reason - use as-is (or default)
+                String finalReason = input.isEmpty() ? "Kein Grund angegeben" : input;
+                return new ReasonResult(true, finalReason, "custom");
+            }
+        }
+
+        /**
+         * Handles the /banreasons command
+         */
+        private boolean handleBanReasons(CommandSender sender, String[] args) {
+            if (!sender.hasPermission("autobansync.admin")) {
+                sendMessage(sender, "error-no-permission");
+                return true;
+            }
+
+            if (args.length == 0) {
+                sendMessage(sender, "usage-banreasons");
+                return true;
+            }
+
+            String subCommand = args[0].toLowerCase();
+
+            switch (subCommand) {
+                case "list":
+                    String type = args.length > 1 ? args[1].toLowerCase() : "ban";
+                    if (!List.of("ban", "tempban", "mute").contains(type)) {
+                        sendMessage(sender, "usage-banreasons");
+                        return true;
+                    }
+
+                    List<Reason> reasons = plugin.getReasonConfigManager().getReasonsForAction(type);
+                    Map<String, String> placeholders = Map.of("type", type);
+                    sendMessage(sender, "banreasons-list-header", placeholders);
+
+                    if (reasons.isEmpty()) {
+                        sendMessage(sender, "banreasons-list-empty", placeholders);
+                    } else {
+                        for (Reason reason : reasons) {
+                            Map<String, String> entryPlaceholders = Map.of(
+                                    "name", reason.getKey(),
+                                    "display", reason.getDisplayName()
+                            );
+                            sendMessage(sender, "banreasons-list-entry", entryPlaceholders);
+                        }
+                    }
+                    break;
+
+                case "reload":
+                    try {
+                        plugin.getReasonConfigManager().reload();
+                        plugin.reloadConfig();
+                        plugin.restartSyncTask();
+                        sendMessage(sender, "banreasons-reload-success");
+                    } catch (Exception e) {
+                        sendMessage(sender, "banreasons-reload-error", Map.of("error", e.getMessage()));
+                        plugin.getLogger().log(Level.SEVERE, "Fehler beim Neuladen der Reason-Configs", e);
+                    }
+                    break;
+
+                default:
+                    sendMessage(sender, "usage-banreasons");
+                    break;
+            }
+            return true;
+        }
+
+        /**
+         * Helper to send a formatted message to a sender
+         */
+        private void sendMessage(CommandSender sender, String key) {
+            sendMessage(sender, key, Map.of());
+        }
+
+        private void sendMessage(CommandSender sender, String key, Map<String, String> placeholders) {
+            plugin.getReasonConfigManager().sendMessage(sender, key, placeholders);
+        }
+
+        /**
+         * Broadcasts an action message to all online players
+         */
+        private void broadcastAction(String messageKey, String player, String reason, String duration,
+                                     String staff, String reasonKey, String type) {
+            Map<String, String> placeholders = createPlaceholders(player, reason, duration, staff,
+                    plugin.getConfig().getString("server-name", "In-Game"), reasonKey, type);
+            plugin.getReasonConfigManager().broadcastMessage(messageKey, placeholders);
+        }
+
+        /**
+         * Creates placeholders for message formatting
+         */
+        private Map<String, String> createPlaceholders(String player, String reason, String duration,
+                                                        String staff, String server, String id, String type) {
+            return plugin.getReasonConfigManager().createPlaceholders(player, reason, duration, staff, server, id, type);
+        }
+
+        /**
+         * Result of reason parsing
+         */
+        private static class ReasonResult {
+            final boolean success;
+            final String reason;
+            final String reasonKey;
+
+            ReasonResult(boolean success, String reason, String reasonKey) {
+                this.success = success;
+                this.reason = reason;
+                this.reasonKey = reasonKey;
+            }
         }
 
         private void sendHelp(CommandSender sender) {
@@ -607,14 +1107,43 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             List<String> completions = new ArrayList<>();
             String cmdLabel = alias.toLowerCase();
 
-            // Standalone commands tab completion
+            // Standalone commands tab completion: /ban, /tempban, /mute, /banreasons
             if (cmdLabel.equals("ban") || cmdLabel.equals("tempban") || cmdLabel.equals("mute")) {
                 if (args.length == 1) {
+                    // Player name completion
                     for (Player p : Bukkit.getOnlinePlayers()) {
                         if (p.getName().toLowerCase().startsWith(args[0].toLowerCase())) {
                             completions.add(p.getName());
                         }
                     }
+                } else if (args.length >= 2) {
+                    // Reason completion (when user types @)
+                    String lastArg = args[args.length - 1];
+                    if (lastArg.startsWith("@")) {
+                        String prefix = lastArg.substring(1).toLowerCase();
+                        String actionType = cmdLabel.equals("ban") ? "ban" : (cmdLabel.equals("tempban") ? "tempban" : "mute");
+                        List<Reason> reasons = plugin.getReasonConfigManager().getReasonsForAction(actionType);
+                        for (Reason reason : reasons) {
+                            if (reason.getKey().toLowerCase().startsWith(prefix) ||
+                                reason.getDisplayName().toLowerCase().startsWith(prefix)) {
+                                completions.add("@" + reason.getKey());
+                            }
+                        }
+                    }
+                }
+                return completions;
+            }
+
+            // /banreasons tab completion
+            if (cmdLabel.equals("banreasons")) {
+                if (args.length == 1) {
+                    List.of("list", "reload").forEach(sub -> {
+                        if (sub.startsWith(args[0].toLowerCase())) completions.add(sub);
+                    });
+                } else if (args.length == 2 && args[0].equalsIgnoreCase("list")) {
+                    List.of("ban", "tempban", "mute").forEach(type -> {
+                        if (type.startsWith(args[1].toLowerCase())) completions.add(type);
+                    });
                 }
                 return completions;
             }
@@ -629,6 +1158,20 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                     for (Player p : Bukkit.getOnlinePlayers()) {
                         if (p.getName().toLowerCase().startsWith(args[1].toLowerCase())) {
                             completions.add(p.getName());
+                        }
+                    }
+                } else if (args.length >= 3 && (args[0].equalsIgnoreCase("ban") || args[0].equalsIgnoreCase("tempban") || args[0].equalsIgnoreCase("mute"))) {
+                    // Reason completion for /autobansync ban/tempban/mute subcommands
+                    String lastArg = args[args.length - 1];
+                    if (lastArg.startsWith("@")) {
+                        String prefix = lastArg.substring(1).toLowerCase();
+                        String actionType = args[0].toLowerCase();
+                        List<Reason> reasons = plugin.getReasonConfigManager().getReasonsForAction(actionType);
+                        for (Reason reason : reasons) {
+                            if (reason.getKey().toLowerCase().startsWith(prefix) ||
+                                reason.getDisplayName().toLowerCase().startsWith(prefix)) {
+                                completions.add("@" + reason.getKey());
+                            }
                         }
                     }
                 }
