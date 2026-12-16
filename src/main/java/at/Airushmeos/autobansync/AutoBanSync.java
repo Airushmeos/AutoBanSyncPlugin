@@ -1134,37 +1134,37 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                         if (duration.startsWith(prefix)) completions.add(duration);
                     });
                 } else if (args.length >= 2) {
-                    // Reason completion
+                    // Reason completion - DEFAULT: show @-prefixed reasons from config
                     String lastArg = args[args.length - 1];
                     String actionType = cmdLabel.equals("ban") ? "ban" : (cmdLabel.equals("tempban") ? "tempban" : "mute");
+                    String prefix = lastArg.toLowerCase();
                     
-                    if (lastArg.startsWith("@")) {
-                        // @Grund -> predefined reasons from reasons.yml
-                        String prefix = lastArg.substring(1).toLowerCase();
-                        List<Reason> reasons = plugin.getReasonConfigManager().getReasonsForAction(actionType);
-                        for (Reason reason : reasons) {
-                            if (reason.getKey().toLowerCase().startsWith(prefix) ||
-                                reason.getDisplayName().toLowerCase().startsWith(prefix)) {
-                                completions.add("@" + reason.getKey());
-                            }
+                    // Always show @-prefixed predefined reasons first (from reasons.yml)
+                    List<Reason> reasons = plugin.getReasonConfigManager().getReasonsForAction(actionType);
+                    for (Reason reason : reasons) {
+                        String key = reason.getKey();
+                        String display = reason.getDisplayName();
+                        if (key.toLowerCase().startsWith(prefix) ||
+                            display.toLowerCase().startsWith(prefix) ||
+                            ("@" + key).toLowerCase().startsWith(prefix)) {
+                            completions.add("@" + key);
                         }
-                    } else {
-                        // Ohne @ -> custom/manual reason suggestions
-                        String prefix = lastArg.toLowerCase();
-                        List.of(
-                            "Cheaten", "Hacks", "Cheats", "Aimbot", "Wallhack", "Flyhack", "Speedhack",
-                            "Beleidigung", "Toxisch", "Belästigung", "Rassismus", "Sexismus",
-                            "Spam", "Chat-Spam", "Command-Spam", "Werbung", "Server-Werbung",
-                            "Griefing", "Base-Griefing", "Farm-Griefing", "Loot-Stealing",
-                            "Bugusing", "Exploit", "Dupe", "Glitch", "X-Ray",
-                            "Team-Beleidigung", "Staff-Beleidigung", "Admin-Beleidigung",
-                            "Unangemessener Name", "Unangemessener Skin", "Verstößt gegen Regeln",
-                            "VPN", "Proxy", "Alt-Account", "Ban-Evasion",
-                            "Regelverstoß", "Stören", "Trolling", "Griefing-Versuch"
-                        ).forEach(reason -> {
-                            if (reason.toLowerCase().startsWith(prefix)) completions.add(reason);
-                        });
                     }
+                    
+                    // Also show manual suggestions (without @) as fallback
+                    List.of(
+                        "Cheaten", "Hacks", "Cheats", "Aimbot", "Wallhack", "Flyhack", "Speedhack",
+                        "Beleidigung", "Toxisch", "Belästigung", "Rassismus", "Sexismus",
+                        "Spam", "Chat-Spam", "Command-Spam", "Werbung", "Server-Werbung",
+                        "Griefing", "Base-Griefing", "Farm-Griefing", "Loot-Stealing",
+                        "Bugusing", "Exploit", "Dupe", "Glitch", "X-Ray",
+                        "Team-Beleidigung", "Staff-Beleidigung", "Admin-Beleidigung",
+                        "Unangemessener Name", "Unangemessener Skin", "Verstößt gegen Regeln",
+                        "VPN", "Proxy", "Alt-Account", "Ban-Evasion",
+                        "Regelverstoß", "Stören", "Trolling", "Griefing-Versuch"
+                    ).forEach(reason -> {
+                        if (reason.toLowerCase().startsWith(prefix)) completions.add(reason);
+                    });
                 }
                 return completions;
             }
@@ -1211,37 +1211,37 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                         if (duration.startsWith(prefix)) completions.add(duration);
                     });
                 } else if (args.length >= 3 && (args[0].equalsIgnoreCase("ban") || args[0].equalsIgnoreCase("tempban") || args[0].equalsIgnoreCase("mute"))) {
-                    // Reason completion for /autobansync ban/tempban/mute subcommands
+                    // Reason completion for /autobansync ban/tempban/mute subcommands - DEFAULT: show @-prefixed reasons
                     String lastArg = args[args.length - 1];
                     String actionType = args[0].toLowerCase();
+                    String prefix = lastArg.toLowerCase();
                     
-                    if (lastArg.startsWith("@")) {
-                        // @Grund -> predefined reasons from reasons.yml
-                        String prefix = lastArg.substring(1).toLowerCase();
-                        List<Reason> reasons = plugin.getReasonConfigManager().getReasonsForAction(actionType);
-                        for (Reason reason : reasons) {
-                            if (reason.getKey().toLowerCase().startsWith(prefix) ||
-                                reason.getDisplayName().toLowerCase().startsWith(prefix)) {
-                                completions.add("@" + reason.getKey());
-                            }
+                    // Always show @-prefixed predefined reasons first (from reasons.yml)
+                    List<Reason> reasons = plugin.getReasonConfigManager().getReasonsForAction(actionType);
+                    for (Reason reason : reasons) {
+                        String key = reason.getKey();
+                        String display = reason.getDisplayName();
+                        if (key.toLowerCase().startsWith(prefix) ||
+                            display.toLowerCase().startsWith(prefix) ||
+                            ("@" + key).toLowerCase().startsWith(prefix)) {
+                            completions.add("@" + key);
                         }
-                    } else {
-                        // Ohne @ -> custom/manual reason suggestions
-                        String prefix = lastArg.toLowerCase();
-                        List.of(
-                            "Cheaten", "Hacks", "Cheats", "Aimbot", "Wallhack", "Flyhack", "Speedhack",
-                            "Beleidigung", "Toxisch", "Belästigung", "Rassismus", "Sexismus",
-                            "Spam", "Chat-Spam", "Command-Spam", "Werbung", "Server-Werbung",
-                            "Griefing", "Base-Griefing", "Farm-Griefing", "Loot-Stealing",
-                            "Bugusing", "Exploit", "Dupe", "Glitch", "X-Ray",
-                            "Team-Beleidigung", "Staff-Beleidigung", "Admin-Beleidigung",
-                            "Unangemessener Name", "Unangemessener Skin", "Verstößt gegen Regeln",
-                            "VPN", "Proxy", "Alt-Account", "Ban-Evasion",
-                            "Regelverstoß", "Stören", "Trolling", "Griefing-Versuch"
-                        ).forEach(reason -> {
-                            if (reason.toLowerCase().startsWith(prefix)) completions.add(reason);
-                        });
                     }
+                    
+                    // Also show manual suggestions (without @) as fallback
+                    List.of(
+                        "Cheaten", "Hacks", "Cheats", "Aimbot", "Wallhack", "Flyhack", "Speedhack",
+                        "Beleidigung", "Toxisch", "Belästigung", "Rassismus", "Sexismus",
+                        "Spam", "Chat-Spam", "Command-Spam", "Werbung", "Server-Werbung",
+                        "Griefing", "Base-Griefing", "Farm-Griefing", "Loot-Stealing",
+                        "Bugusing", "Exploit", "Dupe", "Glitch", "X-Ray",
+                        "Team-Beleidigung", "Staff-Beleidigung", "Admin-Beleidigung",
+                        "Unangemessener Name", "Unangemessener Skin", "Verstößt gegen Regeln",
+                        "VPN", "Proxy", "Alt-Account", "Ban-Evasion",
+                        "Regelverstoß", "Stören", "Trolling", "Griefing-Versuch"
+                    ).forEach(reason -> {
+                        if (reason.toLowerCase().startsWith(prefix)) completions.add(reason);
+                    });
                 }
             }
             return completions;
