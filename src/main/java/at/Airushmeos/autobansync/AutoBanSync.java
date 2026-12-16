@@ -1112,12 +1112,27 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             // Standalone commands tab completion: /ban, /tempban, /mute, /banreasons
             if (cmdLabel.equals("ban") || cmdLabel.equals("tempban") || cmdLabel.equals("mute")) {
                 if (args.length == 1) {
-                    // Player name completion
+                    // Player name completion (online + offline who have played before)
+                    String prefix = args[0].toLowerCase();
                     for (Player p : Bukkit.getOnlinePlayers()) {
-                        if (p.getName().toLowerCase().startsWith(args[0].toLowerCase())) {
+                        if (p.getName().toLowerCase().startsWith(prefix)) {
                             completions.add(p.getName());
                         }
                     }
+                    // Add offline players who have played before
+                    for (OfflinePlayer op : Bukkit.getOfflinePlayers()) {
+                        if (op.hasPlayedBefore() && op.getName() != null && op.getName().toLowerCase().startsWith(prefix)) {
+                            if (!completions.contains(op.getName())) {
+                                completions.add(op.getName());
+                            }
+                        }
+                    }
+                } else if (args.length == 2 && cmdLabel.equals("tempban")) {
+                    // Duration format suggestions for tempban
+                    String prefix = args[1].toLowerCase();
+                    List.of("5m", "10m", "30m", "1h", "2h", "6h", "12h", "1d", "2d", "3d", "7d", "14d", "30d", "1w").forEach(duration -> {
+                        if (duration.startsWith(prefix)) completions.add(duration);
+                    });
                 } else if (args.length >= 2) {
                     // Reason completion (when user types @)
                     String lastArg = args[args.length - 1];
@@ -1157,11 +1172,26 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                         if (sub.startsWith(args[0].toLowerCase())) completions.add(sub);
                     });
                 } else if (args.length == 2 && (args[0].equalsIgnoreCase("ban") || args[0].equalsIgnoreCase("tempban") || args[0].equalsIgnoreCase("mute"))) {
+                    // Player name completion (online + offline who have played before)
+                    String prefix = args[1].toLowerCase();
                     for (Player p : Bukkit.getOnlinePlayers()) {
-                        if (p.getName().toLowerCase().startsWith(args[1].toLowerCase())) {
+                        if (p.getName().toLowerCase().startsWith(prefix)) {
                             completions.add(p.getName());
                         }
                     }
+                    for (OfflinePlayer op : Bukkit.getOfflinePlayers()) {
+                        if (op.hasPlayedBefore() && op.getName() != null && op.getName().toLowerCase().startsWith(prefix)) {
+                            if (!completions.contains(op.getName())) {
+                                completions.add(op.getName());
+                            }
+                        }
+                    }
+                } else if (args.length == 3 && args[0].equalsIgnoreCase("tempban")) {
+                    // Duration format suggestions for tempban
+                    String prefix = args[2].toLowerCase();
+                    List.of("5m", "10m", "30m", "1h", "2h", "6h", "12h", "1d", "2d", "3d", "7d", "14d", "30d", "1w").forEach(duration -> {
+                        if (duration.startsWith(prefix)) completions.add(duration);
+                    });
                 } else if (args.length >= 3 && (args[0].equalsIgnoreCase("ban") || args[0].equalsIgnoreCase("tempban") || args[0].equalsIgnoreCase("mute"))) {
                     // Reason completion for /autobansync ban/tempban/mute subcommands
                     String lastArg = args[args.length - 1];
