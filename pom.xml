@@ -6,7 +6,7 @@
 
     <groupId>at.Airushmeos</groupId>
     <artifactId>autobansync</artifactId>
-    <version>1.1.8</version>
+    <version>1.1.9</version>
     <packaging>jar</packaging>
 
     <name>autobansync</name>
@@ -63,6 +63,11 @@
             <artifactId>paper-api</artifactId>
             <version>1.21.11-R0.1-SNAPSHOT</version>
             <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.xerial</groupId>
+            <artifactId>sqlite-jdbc</artifactId>
+            <version>3.47.2.0</version>
         </dependency>
     </dependencies>
 </project>
