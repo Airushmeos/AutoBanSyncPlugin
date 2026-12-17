@@ -1109,8 +1109,11 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
         restartSyncTask();
 
-        if (getConfig().getBoolean("sync-on-startup", true)) {
+        // Startup-Sync nur ausführen, wenn auto-sync-enabled true ist
+        if (getConfig().getBoolean("sync-on-startup", true) && getConfig().getBoolean("auto-sync-enabled", true)) {
             syncService.runSync(false);
+        } else if (getConfig().getBoolean("sync-on-startup", true) && !getConfig().getBoolean("auto-sync-enabled", true)) {
+            getLogger().info("Startup-Sync übersprungen, da auto-sync-enabled: false ist.");
         }
 
         // Cleanup: Spieler, die beim letzten Server-Neustart noch als online markiert waren, als offline setzen
@@ -1158,6 +1161,12 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
     public void restartSyncTask() {
         if (syncTask != null) {
             syncTask.cancel();
+        }
+
+        // Auto-Sync Timer nur starten, wenn auto-sync-enabled true ist
+        if (!getConfig().getBoolean("auto-sync-enabled", true)) {
+            getLogger().info("Auto-Sync ist deaktiviert (auto-sync-enabled: false). Kein automatischer Sync-Timer gestartet.");
+            return;
         }
 
         int intervalMinutes = getConfig().getInt("sync-interval-minutes", 10);
@@ -1389,6 +1398,13 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
         public synchronized void runSync(boolean manual) {
             if (!plugin.getConfig().getBoolean("enabled", true)) return;
+            if (!plugin.getConfig().getBoolean("auto-sync-enabled", true)) {
+                if (manual) {
+                    plugin.getLogger().info("Auto-Sync ist deaktiviert. Manuelle Synchronisierung wird trotzdem ausgeführt.");
+                } else {
+                    return; // Automatischer Sync deaktiviert
+                }
+            }
             if (isSyncing) return;
             isSyncing = true;
 
