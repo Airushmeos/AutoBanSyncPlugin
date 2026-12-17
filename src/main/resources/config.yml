@@ -23,3 +23,14 @@ default-ban-duration: "30d"
 debug-mode: false
 passby-players: []
 blacklist-players: []
+
+# Spieler-Datenbank Einstellungen
+player-database:
+  # Login/Logout-Historie aktivieren
+  track-sessions: true
+  # IP-Historie aktivieren
+  track-ips: true
+  # Maximale Anzahl Sessions pro Spieler (0 = unbegrenzt)
+  max-sessions-per-player: 0
+  # Automatische Bereinigung alter Sessions (Tage, 0 = deaktiviert)
+  cleanup-old-sessions-days: 90

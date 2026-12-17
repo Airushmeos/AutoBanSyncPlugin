@@ -10,7 +10,7 @@ commands:
   autobansync:
     description: Hauptbefehl für AutoBanSync
     permission: autobansync.admin
-    usage: /autobansync <status|sync|reload|help|ban|tempban|mute|token>
+    usage: /autobansync <status|sync|reload|help|ban|tempban|mute|token|baninfo>
   ban:
     description: Spieler permanent bannen und an API syncen
     permission: autobansync.ban
@@ -27,6 +27,18 @@ commands:
     description: Verwaltet vordefinierte Moderationsgründe
     permission: autobansync.admin
     usage: /banreasons <list|reload>
+  baninfo:
+    description: Zeigt Ban-Informationen für einen Spieler
+    permission: autobansync.ban
+    usage: /baninfo <Spieler|Ban-ID>
+  playerinfo:
+    description: Zeigt umfassende Spieler-Informationen (Login, Logout, Spielzeit, IP)
+    permission: autobansync.ban
+    usage: /playerinfo <Spieler|UUID>
+  playerlogin:
+    description: Zeigt Login/Logout-Historie eines Spielers
+    permission: autobansync.ban
+    usage: /playerlogin <Spieler|UUID> [Limit]
 permissions:
   autobansync.admin:
     description: Erlaubt die Steuerung und Verwaltung von AutoBanSync
@@ -36,7 +48,4 @@ permissions:
     default: op
   autobansync.mute:
     description: Erlaubt das Muten von Spielern
-    default: op
-  autobansync.admin:
-    description: Erlaubt die Steuerung und Verwaltung von AutoBanSync
     default: op
