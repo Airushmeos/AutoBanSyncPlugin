@@ -13,6 +13,7 @@ import org.bukkit.command.TabCompleter;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
+import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
@@ -647,6 +648,55 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             }
             player.kick(Component.text("Du wurdest aufgrund eines Blacklist-Eintrags permanent gebannt."));
         }
+    }
+
+    @EventHandler
+    public void onPlayerPreLogin(AsyncPlayerPreLoginEvent event) {
+        String playerName = event.getName();
+        UUID playerUuid = event.getUniqueId();
+
+        BanList banList = Bukkit.getBanList(BanList.Type.NAME);
+        if (banList.isBanned(playerName)) {
+            org.bukkit.BanEntry banEntry = banList.getBanEntry(playerName);
+            if (banEntry != null) {
+                // Get ban details from local database for full kick message
+                Optional<LocalBanDatabase.LocalBanEntry> localBan = localBanDatabase.getLatestBanForPlayer(playerName, playerUuid.toString());
+                
+                String banReason = banEntry.getReason() != null ? banEntry.getReason() : "Kein Grund";
+                String staffName = banEntry.getSource() != null ? banEntry.getSource() : "Unbekannt";
+                Date expiry = banEntry.getExpiration();
+                String banId = localBan.map(LocalBanDatabase.LocalBanEntry::banId).orElse("Unbekannt");
+                String banType = localBan.map(LocalBanDatabase.LocalBanEntry::banType).orElse(expiry != null ? "tempban" : "ban");
+                
+                String duration = "";
+                if (expiry != null) {
+                    long diff = expiry.getTime() - System.currentTimeMillis();
+                    if (diff > 0) {
+                        duration = formatDurationStatic(diff / 1000);
+                    }
+                }
+
+                String kickMsgKey = expiry != null ? "kick-tempban" : "kick-ban";
+                String kickMsg = reasonConfigManager.formatMessage(
+                        reasonConfigManager.getMessage(kickMsgKey),
+                        reasonConfigManager.createPlaceholders(playerName, banReason, duration, staffName,
+                                getConfig().getString("server-name", "In-Game"), banId, banType)
+                );
+
+                event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_BANNED, Component.text(kickMsg));
+            }
+        }
+    }
+
+    /**
+     * Static helper to format duration (accessible from event handlers)
+     */
+    private static String formatDurationStatic(long seconds) {
+        if (seconds >= 604800) return (seconds / 604800) + "w";
+        if (seconds >= 86400) return (seconds / 86400) + "d";
+        if (seconds >= 3600) return (seconds / 3600) + "h";
+        if (seconds >= 60) return (seconds / 60) + "m";
+        return seconds + "s";
     }
 
     public record ApiBanEntry(UUID uuid, String username, String reason, long timestamp, String entry_id, String ban_type, long duration_seconds, String server_name) {
