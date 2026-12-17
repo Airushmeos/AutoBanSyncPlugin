@@ -129,9 +129,8 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         }
 
         private void loadReasons() {
-            if (!plugin.getDataFolder().toPath().resolve("reasons.yml").toFile().exists()) {
-                plugin.saveResource("reasons.yml", false);
-            }
+            // Always save default resource to ensure latest version (overwrites if different)
+            plugin.saveResource("reasons.yml", true);
 
             org.bukkit.configuration.file.YamlConfiguration reasonsConfig =
                     org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(
@@ -189,9 +188,8 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         }
 
         private void loadMessages() {
-            if (!plugin.getDataFolder().toPath().resolve("messages.yml").toFile().exists()) {
-                plugin.saveResource("messages.yml", false);
-            }
+            // Always save default resource to ensure latest version (overwrites if different)
+            plugin.saveResource("messages.yml", true);
 
             org.bukkit.configuration.file.YamlConfiguration messagesConfig =
                     org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(
