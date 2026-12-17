@@ -1397,7 +1397,12 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         }
 
         private void sendMessage(CommandSender sender, String key, Map<String, String> placeholders) {
-            plugin.getReasonConfigManager().sendMessage(sender, key, placeholders);
+            // Ensure prefix is always included in placeholders
+            Map<String, String> finalPlaceholders = new HashMap<>(placeholders);
+            if (!finalPlaceholders.containsKey("prefix")) {
+                finalPlaceholders.put("prefix", plugin.getReasonConfigManager().getMessage("prefix"));
+            }
+            plugin.getReasonConfigManager().sendMessage(sender, key, finalPlaceholders);
         }
 
         /**
