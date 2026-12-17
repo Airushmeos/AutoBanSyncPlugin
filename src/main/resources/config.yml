@@ -16,6 +16,10 @@ server-name: "In-Game"
 
 ban-reason-prefix: "[AutoBanSync] "
 kick-message: "Du wurdest auf Basis einer verifizierten Server-Meldung gebannt."
+
+# Standard-Dauer für /ban Befehl (wenn kein @reason mit eigener Dauer verwendet wird)
+# Formate: 5m, 2h, 3d, 1w (leer = permanent)
+default-ban-duration: "30d"
 debug-mode: false
 passby-players: []
 blacklist-players: []

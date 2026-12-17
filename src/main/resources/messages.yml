@@ -50,14 +50,14 @@ messages:
   error-no-permission: "{prefix}&cDazu hast du keine Berechtigung."
   error-player-not-found: "{prefix}&cSpieler &e{player} &cwurde nicht gefunden."
   error-invalid-duration: "{prefix}&cUngültige Dauer. Formate: 5m, 2h, 3d, 1w"
-  error-invalid-reason: "{prefix}&cUngültiger Grund. Nutze &e/banreasons list &cfür verfügbare Gründe."
+  error-invalid-reason: "{prefix}&cUngültiger Grund oder kein Grund angegeben. Nutze &e/banreasons list &cfür verfügbare Gründe oder gib einen eigenen Grund an."
   error-reason-disabled: "{prefix}&cDieser Grund ist für &e{type} &cnicht aktiviert."
   error-reason-not-found: "{prefix}&cGrund &e{reason} &cnicht gefunden."
   error-config-reload: "{prefix}&cFehler beim Neuladen der Konfiguration: {error}"
   error-database: "{prefix}&cFehler bei der lokalen Ban-Datenbank: {error}"
 
   # Command Usage
-  usage-ban: "{prefix}&cVerwendung: &e/ban <Spieler> [@Grund|Grund]"
+  usage-ban: "{prefix}&cVerwendung: &e/ban <Spieler> <@Grund|Grund>"
   usage-tempban: "{prefix}&cVerwendung: &e/tempban <Spieler> <Dauer> [@Grund|Grund]"
   usage-mute: "{prefix}&cVerwendung: &e/mute <Spieler> [@Grund|Grund]"
   usage-banreasons: "{prefix}&cVerwendung: &e/banreasons <list|reload>"

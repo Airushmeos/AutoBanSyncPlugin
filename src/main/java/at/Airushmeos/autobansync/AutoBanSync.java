@@ -13,6 +13,7 @@ import org.bukkit.command.TabCompleter;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
+import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
@@ -129,9 +130,8 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         }
 
         private void loadReasons() {
-            if (!plugin.getDataFolder().toPath().resolve("reasons.yml").toFile().exists()) {
-                plugin.saveResource("reasons.yml", false);
-            }
+            // Always save default resource to ensure latest version (overwrites if different)
+            plugin.saveResource("reasons.yml", true);
 
             org.bukkit.configuration.file.YamlConfiguration reasonsConfig =
                     org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(
@@ -189,9 +189,8 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         }
 
         private void loadMessages() {
-            if (!plugin.getDataFolder().toPath().resolve("messages.yml").toFile().exists()) {
-                plugin.saveResource("messages.yml", false);
-            }
+            // Always save default resource to ensure latest version (overwrites if different)
+            plugin.saveResource("messages.yml", true);
 
             org.bukkit.configuration.file.YamlConfiguration messagesConfig =
                     org.bukkit.configuration.file.YamlConfiguration.loadConfiguration(
@@ -651,6 +650,55 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         }
     }
 
+    @EventHandler
+    public void onPlayerPreLogin(AsyncPlayerPreLoginEvent event) {
+        String playerName = event.getName();
+        UUID playerUuid = event.getUniqueId();
+
+        BanList banList = Bukkit.getBanList(BanList.Type.NAME);
+        if (banList.isBanned(playerName)) {
+            org.bukkit.BanEntry banEntry = banList.getBanEntry(playerName);
+            if (banEntry != null) {
+                // Get ban details from local database for full kick message
+                Optional<LocalBanDatabase.LocalBanEntry> localBan = localBanDatabase.getLatestBanForPlayer(playerName, playerUuid.toString());
+                
+                String banReason = banEntry.getReason() != null ? banEntry.getReason() : "Kein Grund";
+                String staffName = banEntry.getSource() != null ? banEntry.getSource() : "Unbekannt";
+                Date expiry = banEntry.getExpiration();
+                String banId = localBan.map(LocalBanDatabase.LocalBanEntry::banId).orElse("Unbekannt");
+                String banType = localBan.map(LocalBanDatabase.LocalBanEntry::banType).orElse(expiry != null ? "tempban" : "ban");
+                
+                String duration = "";
+                if (expiry != null) {
+                    long diff = expiry.getTime() - System.currentTimeMillis();
+                    if (diff > 0) {
+                        duration = formatDurationStatic(diff / 1000);
+                    }
+                }
+
+                String kickMsgKey = expiry != null ? "kick-tempban" : "kick-ban";
+                String kickMsg = reasonConfigManager.formatMessage(
+                        reasonConfigManager.getMessage(kickMsgKey),
+                        reasonConfigManager.createPlaceholders(playerName, banReason, duration, staffName,
+                                getConfig().getString("server-name", "In-Game"), banId, banType)
+                );
+
+                event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_BANNED, Component.text(kickMsg));
+            }
+        }
+    }
+
+    /**
+     * Static helper to format duration (accessible from event handlers)
+     */
+    private static String formatDurationStatic(long seconds) {
+        if (seconds >= 604800) return (seconds / 604800) + "w";
+        if (seconds >= 86400) return (seconds / 86400) + "d";
+        if (seconds >= 3600) return (seconds / 3600) + "h";
+        if (seconds >= 60) return (seconds / 60) + "m";
+        return seconds + "s";
+    }
+
     public record ApiBanEntry(UUID uuid, String username, String reason, long timestamp, String entry_id, String ban_type, long duration_seconds, String server_name) {
         public boolean isValid() {
             return username != null && !username.isEmpty();
@@ -1054,8 +1102,13 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             String nameToBan = target.getName() != null ? target.getName() : targetName;
             String uuidToBan = target.hasPlayedBefore() ? target.getUniqueId().toString() : "";
 
-            // Parse reason (support @reason syntax)
+            // Parse reason (support @reason syntax) - REASON IS NOW REQUIRED
             String reasonInput = args.length > 1 ? String.join(" ", Arrays.copyOfRange(args, 1, args.length)) : "";
+            if (reasonInput.isEmpty()) {
+                sendMessage(sender, "error-invalid-reason");
+                return true;
+            }
+
             ReasonResult reasonResult = parseReason(reasonInput, "ban", sender);
             if (!reasonResult.success) {
                 return true; // Error message already sent
@@ -1063,52 +1116,80 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
             String finalReason = reasonResult.reason;
             String reasonKey = reasonResult.reasonKey;
-            String duration = ""; // Permanent ban
+
+            // Determine duration: use reason's ban duration if defined, otherwise use config default
+            String durationStr = reasonResult.duration;
+            long durationSeconds = 0;
+            Date expiry = null;
+            String duration = ""; // Formatted duration string for messages
+
+            // If no duration from reason, use default ban duration from config
+            if (durationStr.isEmpty()) {
+                durationStr = plugin.getConfig().getString("default-ban-duration", "");
+            }
+
+            // Parse duration if provided
+            if (!durationStr.isEmpty()) {
+                durationSeconds = parseDuration(durationStr);
+                if (durationSeconds > 0) {
+                    expiry = Date.from(Instant.now().plusSeconds(durationSeconds));
+                    duration = formatDuration(durationSeconds);
+                }
+            }
 
             // Generate local Ban-ID
             String banId = plugin.getLocalBanDatabase().generateBanId();
 
-            // Execute ban
+            // Execute ban (tempban if duration > 0, otherwise permanent)
             BanList banList = Bukkit.getBanList(BanList.Type.NAME);
-            banList.addBan(nameToBan, finalReason, (Date) null, sender.getName());
+            banList.addBan(nameToBan, finalReason, expiry, sender.getName());
 
             // Save to local database
-            plugin.getLocalBanDatabase().saveBan(banId, nameToBan, uuidToBan, "ban", finalReason, sender.getName(),
-                    plugin.getConfig().getString("server-name", "In-Game"), null);
+            String banType = expiry != null ? "tempban" : "ban";
+            plugin.getLocalBanDatabase().saveBan(banId, nameToBan, uuidToBan, banType, finalReason, sender.getName(),
+                    plugin.getConfig().getString("server-name", "In-Game"), expiry);
 
             if (target.isOnline() && target.getPlayer() != null) {
+                String kickMsgKey = expiry != null ? "kick-tempban" : "kick-ban";
                 String kickMsg = plugin.getReasonConfigManager().formatMessage(
-                        plugin.getReasonConfigManager().getMessage("kick-ban"),
-                        createPlaceholders(nameToBan, finalReason, duration, sender.getName(), plugin.getConfig().getString("server-name", "In-Game"), banId, "ban")
+                        plugin.getReasonConfigManager().getMessage(kickMsgKey),
+                        createPlaceholders(nameToBan, finalReason, duration, sender.getName(), plugin.getConfig().getString("server-name", "In-Game"), banId, banType)
                 );
                 target.getPlayer().kick(Component.text(kickMsg));
             }
 
             // Broadcast
-            broadcastAction("broadcast-ban", nameToBan, finalReason, duration, sender.getName(), banId, "ban");
+            String broadcastKey = expiry != null ? "broadcast-tempban" : "broadcast-ban";
+            broadcastAction(broadcastKey, nameToBan, finalReason, duration, sender.getName(), banId, banType);
 
             // Actionbar + Sound für alle Online-Spieler
-            String actionbarMsg = plugin.getReasonConfigManager().formatMessage(
-                    "&aSpieler &e{player} &awurde permanent gebannt",
-                    Map.of("player", nameToBan)
-            );
+            String actionbarMsg = expiry != null
+                    ? "&aSpieler &e{player} &awurde für &e{duration} &agebannt"
+                    : "&aSpieler &e{player} &awurde permanent gebannt";
+            Map<String, String> actionbarPlaceholders = expiry != null
+                    ? Map.of("player", nameToBan, "duration", duration)
+                    : Map.of("player", nameToBan);
+            String formattedActionbar = plugin.getReasonConfigManager().formatMessage(actionbarMsg, actionbarPlaceholders);
             for (Player p : Bukkit.getOnlinePlayers()) {
-                p.sendActionBar(Component.text(actionbarMsg));
+                p.sendActionBar(Component.text(formattedActionbar));
                 p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_PLING, 1.0f, 1.0f);
             }
 
-            // Send to API
+            // Send to API - use final copies for lambda
+            final long finalDurationSeconds = durationSeconds;
+            final String finalBanType = banType;
+            final String finalBanId = banId;
             Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
-                boolean apiSuccess = plugin.getSyncService().getApiClient().sendBanToApi(nameToBan, uuidToBan, "ban", 0, finalReason);
+                boolean apiSuccess = plugin.getSyncService().getApiClient().sendBanToApi(nameToBan, uuidToBan, finalBanType, finalDurationSeconds, finalReason);
                 if (apiSuccess) {
                     // API-Sync erfolgreich, lokalen Eintrag aktualisieren
-                    // Note: API gibt keine entry_id zurück, daher markieren wir nur als synced
-                    plugin.getLocalBanDatabase().markApiSynced(banId, "synced");
+                    plugin.getLocalBanDatabase().markApiSynced(finalBanId, "synced");
                 }
             });
 
             // Success message to sender
-            sendMessage(sender, "ban-success", createPlaceholders(nameToBan, finalReason, duration, sender.getName(), plugin.getConfig().getString("server-name", "In-Game"), banId, "ban"));
+            String successKey = expiry != null ? "tempban-success" : "ban-success";
+            sendMessage(sender, successKey, createPlaceholders(nameToBan, finalReason, duration, sender.getName(), plugin.getConfig().getString("server-name", "In-Game"), banId, banType));
             return true;
         }
 
@@ -1272,25 +1353,27 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
                 if (reason == null) {
                     sendMessage(sender, "error-reason-not-found", Map.of("reason", reasonKey));
-                    return new ReasonResult(false, "", "");
+                    return new ReasonResult(false, "", "", "");
                 }
 
                 if (!reason.isEnabledFor(actionType)) {
                     sendMessage(sender, "error-reason-disabled", Map.of("type", actionType));
-                    return new ReasonResult(false, "", "");
+                    return new ReasonResult(false, "", "", "");
                 }
 
                 String configuredReason = reason.getReasonFor(actionType);
                 if (configuredReason == null || configuredReason.isEmpty()) {
                     sendMessage(sender, "error-invalid-reason");
-                    return new ReasonResult(false, "", "");
+                    return new ReasonResult(false, "", "", "");
                 }
 
-                return new ReasonResult(true, configuredReason, reasonKey);
+                // Get duration for this action type from the reason config
+                String duration = reason.getDurationFor(actionType);
+                return new ReasonResult(true, configuredReason, reasonKey, duration);
             } else {
                 // Manual reason - use as-is (or default)
                 String finalReason = input.isEmpty() ? "Kein Grund angegeben" : input;
-                return new ReasonResult(true, finalReason, "custom");
+                return new ReasonResult(true, finalReason, "custom", "");
             }
         }
 
@@ -1362,7 +1445,12 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         }
 
         private void sendMessage(CommandSender sender, String key, Map<String, String> placeholders) {
-            plugin.getReasonConfigManager().sendMessage(sender, key, placeholders);
+            // Ensure prefix is always included in placeholders
+            Map<String, String> finalPlaceholders = new HashMap<>(placeholders);
+            if (!finalPlaceholders.containsKey("prefix")) {
+                finalPlaceholders.put("prefix", plugin.getReasonConfigManager().getMessage("prefix"));
+            }
+            plugin.getReasonConfigManager().sendMessage(sender, key, finalPlaceholders);
         }
 
         /**
@@ -1390,11 +1478,13 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             final boolean success;
             final String reason;
             final String reasonKey;
+            final String duration;
 
-            ReasonResult(boolean success, String reason, String reasonKey) {
+            ReasonResult(boolean success, String reason, String reasonKey, String duration) {
                 this.success = success;
                 this.reason = reason;
                 this.reasonKey = reasonKey;
+                this.duration = duration;
             }
         }
 
