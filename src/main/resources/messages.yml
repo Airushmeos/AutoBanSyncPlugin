@@ -87,5 +87,11 @@ messages:
   usage-playerlogin: "{prefix}&cVerwendung: &e/playerlogin <Spieler|UUID> [Limit]"
   error-invalid-number: "{prefix}&cUngültige Zahl: &e{input}"
 
+  # Banlog Command
+  usage-banlog: "{prefix}&cVerwendung: &e/banlog <clear>"
+  banlog-clear-confirm: "{prefix}&cBist du sicher? Führe &e/banlog clear confirm &caus, um den Banlog zu leeren."
+  banlog-cleared: "{prefix}&aBanlog erfolgreich geleert."
+  banlog-clear-error: "{prefix}&cFehler beim Leeren des Banlogs."
+
   # Command Usage (update existing)
   usage-baninfo: "{prefix}&cVerwendung: &e/baninfo <Spieler|Ban-ID>"

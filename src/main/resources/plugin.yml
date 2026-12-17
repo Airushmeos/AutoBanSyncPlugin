@@ -39,6 +39,10 @@ commands:
     description: Zeigt Login/Logout-Historie eines Spielers
     permission: autobansync.ban
     usage: /playerlogin <Spieler|UUID> [Limit]
+  banlog:
+    description: Verwaltet den Ban-Log (leeren)
+    permission: autobansync.admin
+    usage: /banlog <clear>
 permissions:
   autobansync.admin:
     description: Erlaubt die Steuerung und Verwaltung von AutoBanSync

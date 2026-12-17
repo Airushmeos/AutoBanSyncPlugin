@@ -1002,6 +1002,21 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             return false;
         }
 
+        /**
+         * Löscht alle Ban-Einträge aus der lokalen Datenbank (Banlog clearen)
+         */
+        public boolean clearBanLog() {
+            String sql = "DELETE FROM local_bans";
+            try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+                int deleted = stmt.executeUpdate();
+                plugin.getLogger().info("Banlog geleert: " + deleted + " Einträge entfernt.");
+                return true;
+            } catch (SQLException e) {
+                plugin.getLogger().log(Level.SEVERE, "Fehler beim Leeren des Banlogs", e);
+                return false;
+            }
+        }
+
         private LocalBanEntry mapResultSet(ResultSet rs) throws SQLException {
             return new LocalBanEntry(
                     rs.getInt("id"),
@@ -1570,7 +1585,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         public boolean onCommand(@NotNull CommandSender sender, @NotNull Command command, @NotNull String label, @NotNull String[] args) {
             String cmdLabel = label.toLowerCase();
 
-            // Standalone commands: /ban, /tempban, /mute, /banreasons, /baninfo, /playerinfo, /playerlogin
+            // Standalone commands: /ban, /tempban, /mute, /banreasons, /baninfo, /playerinfo, /playerlogin, /banlog
             if (cmdLabel.equals("ban")) {
                 return handleBan(sender, args);
             } else if (cmdLabel.equals("tempban")) {
@@ -1585,6 +1600,8 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                 return handlePlayerInfo(sender, args);
             } else if (cmdLabel.equals("playerlogin")) {
                 return handlePlayerLogin(sender, args);
+            } else if (cmdLabel.equals("banlog")) {
+                return handleBanLog(sender, args);
             }
 
             // /autobansync subcommands
@@ -2208,6 +2225,20 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                 return completions;
             }
 
+            // /banlog tab completion
+            if (cmdLabel.equals("banlog")) {
+                if (args.length == 1) {
+                    List.of("clear").forEach(sub -> {
+                        if (sub.startsWith(args[0].toLowerCase())) completions.add(sub);
+                    });
+                } else if (args.length == 2 && args[0].equalsIgnoreCase("clear")) {
+                    List.of("confirm").forEach(sub -> {
+                        if (sub.startsWith(args[1].toLowerCase())) completions.add(sub);
+                    });
+                }
+                return completions;
+            }
+
             // /autobansync subcommands
             if (sender.hasPermission("autobansync.admin")) {
                 if (args.length == 1) {
@@ -2575,6 +2606,42 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                 sender.sendMessage(Component.text(statusColor + line));
             }
 
+            return true;
+        }
+
+        /**
+         * Handles the /banlog command to clear the ban log
+         */
+        private boolean handleBanLog(CommandSender sender, String[] args) {
+            if (!sender.hasPermission("autobansync.admin")) {
+                sendMessage(sender, "error-no-permission");
+                return true;
+            }
+
+            if (args.length == 0) {
+                sendMessage(sender, "usage-banlog");
+                return true;
+            }
+
+            String subCommand = args[0].toLowerCase();
+
+            if (subCommand.equals("clear")) {
+                // Bestätigung erforderlich
+                if (args.length < 2 || !args[1].equalsIgnoreCase("confirm")) {
+                    sendMessage(sender, "banlog-clear-confirm");
+                    return true;
+                }
+
+                boolean success = plugin.getLocalBanDatabase().clearBanLog();
+                if (success) {
+                    sendMessage(sender, "banlog-cleared");
+                } else {
+                    sendMessage(sender, "banlog-clear-error");
+                }
+                return true;
+            }
+
+            sendMessage(sender, "usage-banlog");
             return true;
         }
     }
