@@ -333,7 +333,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         private final AutoBanSync plugin;
         private Connection connection;
         private HikariDataSource dataSource;
-        private final String dbType;
+        private String dbType;
 
         public PlayerDatabase(AutoBanSync plugin) {
             this.plugin = plugin;
@@ -342,19 +342,33 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         }
 
         private void initializeDatabase() {
-            try {
-                if ("mysql".equalsIgnoreCase(dbType)) {
+            boolean mysqlSuccess = false;
+            if ("mysql".equalsIgnoreCase(dbType)) {
+                try {
                     initializeMySQL();
-                } else {
-                    initializeSQLite();
+                    mysqlSuccess = true;
+                } catch (Exception e) {
+                    plugin.getLogger().warning("MySQL-Verbindung fehlgeschlagen, fallback auf SQLite: " + e.getMessage());
+                    mysqlSuccess = false;
                 }
+            }
+            
+            if (!mysqlSuccess) {
+                dbType = "sqlite";
+                try {
+                    initializeSQLite();
+                } catch (Exception e) {
+                    plugin.getLogger().log(Level.SEVERE, "Fehler beim Initialisieren der SQLite-Datenbank", e);
+                    return;
+                }
+            }
 
-                // Tabellen erstellen (für beide DB-Typen gleich)
+            // Tabellen erstellen (für beide DB-Typen gleich)
+            try {
                 createTables();
-
                 plugin.getLogger().info("Spieler-Datenbank initialisiert (" + dbType + ")");
             } catch (Exception e) {
-                plugin.getLogger().log(Level.SEVERE, "Fehler beim Initialisieren der Spieler-Datenbank", e);
+                plugin.getLogger().log(Level.SEVERE, "Fehler beim Erstellen der Tabellen", e);
             }
         }
 
@@ -1294,20 +1308,24 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
      */
     private void cleanupStuckOnlinePlayers() {
         if (playerDatabase == null) return;
-        List<String> stuckPlayers = playerDatabase.getStuckOnlinePlayers();
-        if (!stuckPlayers.isEmpty()) {
-            getLogger().info("Bereinige " + stuckPlayers.size() + " Spieler, die beim Neustart noch als online markiert waren.");
-            for (String entry : stuckPlayers) {
-                String[] parts = entry.split(":", 2);
-                if (parts.length == 2) {
-                    try {
-                        UUID uuid = UUID.fromString(parts[0]);
-                        playerDatabase.forceOffline(uuid);
-                    } catch (IllegalArgumentException e) {
-                        getLogger().warning("Ungültige UUID in stuck-online Cleanup: " + parts[0]);
+        try {
+            List<String> stuckPlayers = playerDatabase.getStuckOnlinePlayers();
+            if (!stuckPlayers.isEmpty()) {
+                getLogger().info("Bereinige " + stuckPlayers.size() + " Spieler, die beim Neustart noch als online markiert waren.");
+                for (String entry : stuckPlayers) {
+                    String[] parts = entry.split(":", 2);
+                    if (parts.length == 2) {
+                        try {
+                            UUID uuid = UUID.fromString(parts[0]);
+                            playerDatabase.forceOffline(uuid);
+                        } catch (IllegalArgumentException e) {
+                            getLogger().warning("Ungültige UUID in stuck-online Cleanup: " + parts[0]);
+                        }
                     }
                 }
             }
+        } catch (Exception e) {
+            getLogger().warning("Fehler beim Bereinigen der stuck-online Spieler: " + e.getMessage());
         }
     }
 
