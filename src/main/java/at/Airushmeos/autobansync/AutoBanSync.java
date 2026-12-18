@@ -1193,6 +1193,24 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         }
 
         /**
+         * Holt alle Bans, die nach einem bestimmten Timestamp erstellt wurden
+         */
+        public List<LocalBanEntry> getBansSince(long sinceTimestamp) {
+            List<LocalBanEntry> bans = new ArrayList<>();
+            String sql = "SELECT * FROM local_bans WHERE created_at > ? ORDER BY created_at ASC";
+            try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+                stmt.setTimestamp(1, new Timestamp(sinceTimestamp));
+                ResultSet rs = stmt.executeQuery();
+                while (rs.next()) {
+                    bans.add(mapResultSet(rs));
+                }
+            } catch (SQLException e) {
+                plugin.getLogger().warning("Fehler beim Abrufen neuer Bans: " + e.getMessage());
+            }
+            return bans;
+        }
+
+        /**
          * Löscht alle Ban-Einträge aus der lokalen Datenbank (Banlog clearen)
          */
         public boolean clearBanLog() {
@@ -1266,6 +1284,8 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
     private ReasonConfigManager reasonConfigManager;
     private LocalBanDatabase localBanDatabase;
     private PlayerDatabase playerDatabase;
+    private BukkitTask localBanListenerTask;
+    private long lastLocalBanCheck = 0;
 
     @Override
     public void onEnable() {
@@ -1309,6 +1329,9 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         // Cleanup: Spieler, die beim letzten Server-Neustart noch als online markiert waren, als offline setzen
         cleanupStuckOnlinePlayers();
 
+        // Starte Local Ban Listener für Multi-Server Sync (nur bei MySQL)
+        startLocalBanListener();
+
         getLogger().info("AutoBanSync v1.2.0 erfolgreich aktiviert.");
     }
 
@@ -1316,6 +1339,9 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
     public void onDisable() {
         if (syncTask != null) {
             syncTask.cancel();
+        }
+        if (localBanListenerTask != null) {
+            localBanListenerTask.cancel();
         }
         if (localBanDatabase != null) {
             localBanDatabase.close();
@@ -1370,6 +1396,76 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         syncTask = Bukkit.getScheduler().runTaskTimerAsynchronously(this, () -> {
             syncService.runSync(false);
         }, intervalTicks, intervalTicks);
+    }
+
+    /**
+     * Startet den Local Ban Listener für Multi-Server Sync.
+     * Prüft regelmäßig die lokale Datenbank (shared MySQL) auf neue Bans
+     * und wendet diese lokal an (Bukkit BanList).
+     */
+    private void startLocalBanListener() {
+        // Nur bei MySQL (shared DB) sinnvoll
+        if (!"mysql".equalsIgnoreCase(getConfig().getString("database.type", "sqlite"))) {
+            getLogger().info("Local Ban Listener nicht gestartet (nur bei MySQL/Shared DB sinnvoll).");
+            return;
+        }
+
+        int intervalSeconds = getConfig().getInt("local-ban-listener.interval-seconds", 5);
+        if (intervalSeconds < 1) intervalSeconds = 1;
+        long intervalTicks = intervalSeconds * 20L;
+
+        getLogger().info("Starte Local Ban Listener (Intervall: " + intervalSeconds + "s) für Multi-Server Sync...");
+
+        localBanListenerTask = Bukkit.getScheduler().runTaskTimerAsynchronously(this, () -> {
+            checkAndApplyNewLocalBans();
+        }, intervalTicks, intervalTicks);
+    }
+
+    /**
+     * Prüft die lokale Datenbank auf neue Bans, die noch nicht lokal angewendet wurden,
+     * und fügt sie zur Bukkit BanList hinzu.
+     */
+    private void checkAndApplyNewLocalBans() {
+        try {
+            // Hole alle Bans aus der lokalen DB, die nach dem letzten Check erstellt wurden
+            List<LocalBanDatabase.LocalBanEntry> newBans = localBanDatabase.getBansSince(lastLocalBanCheck);
+            if (newBans.isEmpty()) {
+                return;
+            }
+
+            lastLocalBanCheck = System.currentTimeMillis();
+
+            for (LocalBanDatabase.LocalBanEntry ban : newBans) {
+                // Prüfen ob Ban bereits in Bukkit BanList ist
+                BanList banList = Bukkit.getBanList(BanList.Type.NAME);
+                if (banList.isBanned(ban.playerName())) {
+                    continue; // Bereits gebannt
+                }
+
+                // Ban lokal anwenden
+                Date expiry = ban.isPermanent() ? null : ban.expiresAt();
+                banList.addBan(ban.playerName(), ban.reason(), expiry, ban.staffName());
+
+                // Falls Spieler online, kicken
+                Player target = Bukkit.getPlayer(ban.playerName());
+                if (target != null) {
+                    String duration = ban.isPermanent() ? "Permanent" : formatDurationStatic(
+                            (ban.expiresAt().getTime() - ban.createdAt().getTime()) / 1000
+                    );
+                    String kickMsgKey = ban.isPermanent() ? "kick-ban" : "kick-tempban";
+                    String kickMsg = getReasonConfigManager().formatMessage(
+                            getReasonConfigManager().getMessage(kickMsgKey),
+                            getReasonConfigManager().createPlaceholders(ban.playerName(), ban.reason(), duration, ban.staffName(),
+                                    getConfig().getString("server-name", "In-Game"), ban.banId(), ban.banType())
+                    );
+                    target.kick(Component.text(kickMsg));
+                }
+
+                getLogger().info("Multi-Server Sync: Ban für " + ban.playerName() + " lokal angewendet (von " + ban.staffName() + ")");
+            }
+        } catch (Exception e) {
+            getLogger().warning("Fehler beim Local Ban Listener: " + e.getMessage());
+        }
     }
 
     public SyncService getSyncService() {
