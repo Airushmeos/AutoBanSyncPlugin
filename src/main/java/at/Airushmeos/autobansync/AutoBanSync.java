@@ -394,6 +394,9 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
                 String url = String.format("jdbc:mysql://%s:%d/%s?%s", host, port, database, parameters);
 
+                plugin.getLogger().info("[LocalBanDB] MySQL Connection URL: " + url.replace(password, "***"));
+                plugin.getLogger().info("[LocalBanDB] MySQL User: " + username);
+
                 HikariConfig config = new HikariConfig();
                 config.setJdbcUrl(url);
                 config.setUsername(username);
@@ -407,6 +410,11 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
                 dataSource = new HikariDataSource(config);
                 connection = dataSource.getConnection();
+                
+                plugin.getLogger().info("[LocalBanDB] MySQL Connection erfolgreich hergestellt!");
+                plugin.getLogger().info("[LocalBanDB] Connection URL: " + connection.getMetaData().getURL());
+                plugin.getLogger().info("[LocalBanDB] Connection User: " + connection.getMetaData().getUserName());
+                plugin.getLogger().info("[LocalBanDB] DB Product: " + connection.getMetaData().getDatabaseProductName() + " " + connection.getMetaData().getDatabaseProductVersion());
             } catch (SQLException e) {
                 throw new RuntimeException(e);
             }
@@ -1211,6 +1219,15 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                     }
                 } else {
                     plugin.getLogger().info("[LocalBanDB] Keine Bans gefunden seit " + sinceTimestamp + " (" + new java.util.Date(sinceTimestamp) + ")");
+                }
+                
+                // Debug: Zeige Connection-Info
+                try {
+                    plugin.getLogger().info("[LocalBanDB] Connection URL: " + connection.getMetaData().getURL());
+                    plugin.getLogger().info("[LocalBanDB] Connection User: " + connection.getMetaData().getUserName());
+                    plugin.getLogger().info("[LocalBanDB] DB Product: " + connection.getMetaData().getDatabaseProductName() + " " + connection.getMetaData().getDatabaseProductVersion());
+                } catch (SQLException e) {
+                    plugin.getLogger().warning("[LocalBanDB] Konnte Connection-MetaData nicht lesen: " + e.getMessage());
                 }
             } catch (SQLException e) {
                 plugin.getLogger().warning("Fehler beim Abrufen neuer Bans: " + e.getMessage());
