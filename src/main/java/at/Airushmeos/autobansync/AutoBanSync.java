@@ -1289,7 +1289,8 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
     @Override
     public void onEnable() {
-        saveDefaultConfig();
+        // Config aktualisieren (neue Defaults mit bestehender Config mergen)
+        updateConfig();
 
         // Initialize LocalBanDatabase (SQLite for local ban IDs)
         this.localBanDatabase = new LocalBanDatabase(this);
@@ -1333,6 +1334,158 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         startLocalBanListener();
 
         getLogger().info("AutoBanSync v1.2.0 erfolgreich aktiviert.");
+    }
+
+    /**
+     * Aktualisiert die Config: fügt fehlende Default-Werte hinzu, behält bestehende Werte bei.
+     * Wird bei jedem Plugin-Start aufgerufen.
+     */
+    private void updateConfig() {
+        // Standard-Config laden (aus resources/config.yml)
+        saveDefaultConfig();
+        
+        // Config neu laden um gemergte Werte zu erhalten
+        reloadConfig();
+        
+        // Fehlende Default-Werte setzen (falls neue Keys in Default-Config hinzugefügt wurden)
+        boolean changed = false;
+        
+        // Database defaults
+        if (!getConfig().isSet("database.type")) {
+            getConfig().set("database.type", "sqlite");
+            changed = true;
+        }
+        if (!getConfig().isSet("database.sqlite.file")) {
+            getConfig().set("database.sqlite.file", "playerdata.db");
+            changed = true;
+        }
+        if (!getConfig().isSet("database.mysql.host")) {
+            getConfig().set("database.mysql.host", "localhost");
+            changed = true;
+        }
+        if (!getConfig().isSet("database.mysql.port")) {
+            getConfig().set("database.mysql.port", 3306);
+            changed = true;
+        }
+        if (!getConfig().isSet("database.mysql.database")) {
+            getConfig().set("database.mysql.database", "autobansync");
+            changed = true;
+        }
+        if (!getConfig().isSet("database.mysql.username")) {
+            getConfig().set("database.mysql.username", "root");
+            changed = true;
+        }
+        if (!getConfig().isSet("database.mysql.password")) {
+            getConfig().set("database.mysql.password", "");
+            changed = true;
+        }
+        if (!getConfig().isSet("database.mysql.parameters")) {
+            getConfig().set("database.mysql.parameters", "useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC");
+            changed = true;
+        }
+        if (!getConfig().isSet("database.mysql.pool.max-size")) {
+            getConfig().set("database.mysql.pool.max-size", 10);
+            changed = true;
+        }
+        if (!getConfig().isSet("database.mysql.pool.min-idle")) {
+            getConfig().set("database.mysql.pool.min-idle", 2);
+            changed = true;
+        }
+        if (!getConfig().isSet("database.mysql.pool.connection-timeout")) {
+            getConfig().set("database.mysql.pool.connection-timeout", 30000);
+            changed = true;
+        }
+        if (!getConfig().isSet("database.mysql.pool.idle-timeout")) {
+            getConfig().set("database.mysql.pool.idle-timeout", 600000);
+            changed = true;
+        }
+        if (!getConfig().isSet("database.mysql.pool.max-lifetime")) {
+            getConfig().set("database.mysql.pool.max-lifetime", 1800000);
+            changed = true;
+        }
+        
+        // Local Ban Listener defaults
+        if (!getConfig().isSet("local-ban-listener.interval-seconds")) {
+            getConfig().set("local-ban-listener.interval-seconds", 5);
+            changed = true;
+        }
+        
+        // Player Database defaults
+        if (!getConfig().isSet("player-database.track-sessions")) {
+            getConfig().set("player-database.track-sessions", true);
+            changed = true;
+        }
+        if (!getConfig().isSet("player-database.track-ips")) {
+            getConfig().set("player-database.track-ips", true);
+            changed = true;
+        }
+        if (!getConfig().isSet("player-database.max-sessions-per-player")) {
+            getConfig().set("player-database.max-sessions-per-player", 0);
+            changed = true;
+        }
+        if (!getConfig().isSet("player-database.cleanup-old-sessions-days")) {
+            getConfig().set("player-database.cleanup-old-sessions-days", 90);
+            changed = true;
+        }
+        
+        // Andere Defaults
+        if (!getConfig().isSet("sync-interval-minutes")) {
+            getConfig().set("sync-interval-minutes", 10);
+            changed = true;
+        }
+        if (!getConfig().isSet("sync-on-startup")) {
+            getConfig().set("sync-on-startup", true);
+            changed = true;
+        }
+        if (!getConfig().isSet("auto-sync-enabled")) {
+            getConfig().set("auto-sync-enabled", true);
+            changed = true;
+        }
+        if (!getConfig().isSet("connect-timeout-seconds")) {
+            getConfig().set("connect-timeout-seconds", 10);
+            changed = true;
+        }
+        if (!getConfig().isSet("read-timeout-seconds")) {
+            getConfig().set("read-timeout-seconds", 10);
+            changed = true;
+        }
+        if (!getConfig().isSet("max-entries")) {
+            getConfig().set("max-entries", 1000);
+            changed = true;
+        }
+        if (!getConfig().isSet("server-name")) {
+            getConfig().set("server-name", "In-Game");
+            changed = true;
+        }
+        if (!getConfig().isSet("ban-reason-prefix")) {
+            getConfig().set("ban-reason-prefix", "[AutoBanSync] ");
+            changed = true;
+        }
+        if (!getConfig().isSet("kick-message")) {
+            getConfig().set("kick-message", "Du wurdest auf Basis einer verifizierten Server-Meldung gebannt.");
+            changed = true;
+        }
+        if (!getConfig().isSet("default-ban-duration")) {
+            getConfig().set("default-ban-duration", "30d");
+            changed = true;
+        }
+        if (!getConfig().isSet("debug-mode")) {
+            getConfig().set("debug-mode", false);
+            changed = true;
+        }
+        if (!getConfig().isSet("passby-players")) {
+            getConfig().set("passby-players", new ArrayList<>());
+            changed = true;
+        }
+        if (!getConfig().isSet("blacklist-players")) {
+            getConfig().set("blacklist-players", new ArrayList<>());
+            changed = true;
+        }
+        
+        if (changed) {
+            saveConfig();
+            getLogger().info("Config aktualisiert: fehlende Default-Werte hinzugefügt.");
+        }
     }
 
     @Override
