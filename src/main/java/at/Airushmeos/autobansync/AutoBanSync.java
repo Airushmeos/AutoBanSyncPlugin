@@ -2130,8 +2130,14 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                     String prefix = lastArg.toLowerCase();
                     
                     // Always show @-prefixed predefined reasons first (from reasons.yml)
+                    // Only show reasons that have a valid reason text configured for this action type
                     List<Reason> reasons = plugin.getReasonConfigManager().getReasonsForAction(actionType);
                     for (Reason reason : reasons) {
+                        String reasonText = reason.getReasonFor(actionType);
+                        // Skip reasons that don't have a configured reason text for this action
+                        if (reasonText == null || reasonText.isEmpty()) {
+                            continue;
+                        }
                         String key = reason.getKey();
                         String display = reason.getDisplayName();
                         if (key.toLowerCase().startsWith(prefix) ||
@@ -2304,8 +2310,14 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                     String prefix = lastArg.toLowerCase();
                     
                     // Always show @-prefixed predefined reasons first (from reasons.yml)
+                    // Only show reasons that have a valid reason text configured for this action type
                     List<Reason> reasons = plugin.getReasonConfigManager().getReasonsForAction(actionType);
                     for (Reason reason : reasons) {
+                        String reasonText = reason.getReasonFor(actionType);
+                        // Skip reasons that don't have a configured reason text for this action
+                        if (reasonText == null || reasonText.isEmpty()) {
+                            continue;
+                        }
                         String key = reason.getKey();
                         String display = reason.getDisplayName();
                         if (key.toLowerCase().startsWith(prefix) ||
