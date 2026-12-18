@@ -1204,6 +1204,9 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                 while (rs.next()) {
                     bans.add(mapResultSet(rs));
                 }
+                if (!bans.isEmpty()) {
+                    plugin.getLogger().info("[LocalBanDB] " + bans.size() + " Bans gefunden seit " + sinceTimestamp);
+                }
             } catch (SQLException e) {
                 plugin.getLogger().warning("Fehler beim Abrufen neuer Bans: " + e.getMessage());
             }
@@ -1558,8 +1561,12 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
      */
     private void startLocalBanListener() {
         // Nur bei MySQL (shared DB) sinnvoll
-        if (!"mysql".equalsIgnoreCase(getConfig().getString("database.type", "sqlite"))) {
-            getLogger().info("Local Ban Listener nicht gestartet (nur bei MySQL/Shared DB sinnvoll).");
+        String dbType = getConfig().getString("database.type", "sqlite");
+        getLogger().info("[LocalBanListener] Database type: " + dbType);
+        
+        // Nur bei MySQL (shared DB) sinnvoll
+        if (!"mysql".equalsIgnoreCase(dbType)) {
+            getLogger().info("Local Ban Listener nicht gestartet (nur bei MySQL/Shared DB sinnvoll). Aktueller Typ: " + dbType);
             return;
         }
 
@@ -1570,6 +1577,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         getLogger().info("Starte Local Ban Listener (Intervall: " + intervalSeconds + "s) für Multi-Server Sync...");
 
         localBanListenerTask = Bukkit.getScheduler().runTaskTimerAsynchronously(this, () -> {
+            getLogger().info("[LocalBanListener] Timer tick - prüfe auf neue Bans...");
             checkAndApplyNewLocalBans();
         }, intervalTicks, intervalTicks);
     }
@@ -1582,6 +1590,9 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         try {
             // Hole alle Bans aus der lokalen DB, die nach dem letzten Check erstellt wurden
             List<LocalBanDatabase.LocalBanEntry> newBans = localBanDatabase.getBansSince(lastLocalBanCheck);
+            if (!newBans.isEmpty()) {
+                getLogger().info("[LocalBanListener] " + newBans.size() + " neue Bans gefunden seit " + lastLocalBanCheck);
+            }
             if (newBans.isEmpty()) {
                 return;
             }
@@ -1589,6 +1600,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             lastLocalBanCheck = System.currentTimeMillis();
 
             for (LocalBanDatabase.LocalBanEntry ban : newBans) {
+                getLogger().info("[LocalBanListener] Wende Ban an: " + ban.playerName() + " (von " + ban.staffName() + ")");
                 // Prüfen ob Ban bereits in Bukkit BanList ist
                 BanList banList = Bukkit.getBanList(BanList.Type.NAME);
                 if (banList.isBanned(ban.playerName())) {
