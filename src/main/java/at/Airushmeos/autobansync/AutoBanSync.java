@@ -413,48 +413,58 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         }
 
         private void createTables() throws SQLException {
-            // Tabelle für Spieler-Profile (MySQL kompatibel)
-            String createPlayerTableSQL = """
+            boolean isMySQL = "mysql".equalsIgnoreCase(dbType);
+            String autoInc = isMySQL ? "AUTO_INCREMENT" : "AUTOINCREMENT";
+            String bigInt = isMySQL ? "BIGINT" : "INTEGER";
+            String varchar36 = isMySQL ? "VARCHAR(36)" : "TEXT";
+            String varchar16 = isMySQL ? "VARCHAR(16)" : "TEXT";
+            String varchar45 = isMySQL ? "VARCHAR(45)" : "TEXT";
+            String varchar64 = isMySQL ? "VARCHAR(64)" : "TEXT";
+            String timestamp = isMySQL ? "TIMESTAMP" : "DATETIME";
+            String uniqueKey = isMySQL ? "UNIQUE KEY" : "UNIQUE";
+
+            // Tabelle für Spieler-Profile
+            String createPlayerTableSQL = String.format("""
                 CREATE TABLE IF NOT EXISTS player_data (
-                    uuid VARCHAR(36) PRIMARY KEY NOT NULL,
-                    current_name VARCHAR(16) NOT NULL,
-                    first_join TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    last_login TIMESTAMP NULL,
-                    last_logout TIMESTAMP NULL,
-                    total_playtime_seconds BIGINT DEFAULT 0,
-                    current_session_start TIMESTAMP NULL,
-                    last_ip VARCHAR(45),
+                    uuid %s PRIMARY KEY NOT NULL,
+                    current_name %s NOT NULL,
+                    first_join %s DEFAULT CURRENT_TIMESTAMP,
+                    last_login %s NULL,
+                    last_logout %s NULL,
+                    total_playtime_seconds %s DEFAULT 0,
+                    current_session_start %s NULL,
+                    last_ip %s,
                     is_online BOOLEAN DEFAULT FALSE
                 )
-                """;
+                """, varchar36, varchar16, timestamp, timestamp, timestamp, bigInt, timestamp, varchar45);
             executeUpdate(createPlayerTableSQL, stmt -> {});
 
             // Tabelle für Login/Logout-Historie
-            String createSessionsTableSQL = """
+            String createSessionsTableSQL = String.format("""
                 CREATE TABLE IF NOT EXISTS player_sessions (
-                    id BIGINT PRIMARY KEY AUTO_INCREMENT,
-                    uuid VARCHAR(36) NOT NULL,
-                    player_name VARCHAR(16) NOT NULL,
-                    login_time TIMESTAMP NOT NULL,
-                    logout_time TIMESTAMP NULL,
-                    duration_seconds BIGINT,
-                    ip_address VARCHAR(45),
-                    server_name VARCHAR(64)
+                    id %s PRIMARY KEY %s,
+                    uuid %s NOT NULL,
+                    player_name %s NOT NULL,
+                    login_time %s NOT NULL,
+                    logout_time %s NULL,
+                    duration_seconds %s,
+                    ip_address %s,
+                    server_name %s
                 )
-                """;
+                """, bigInt, autoInc, varchar36, varchar16, timestamp, timestamp, bigInt, varchar45, varchar64);
             executeUpdate(createSessionsTableSQL, stmt -> {});
 
             // Tabelle für IP-Historie
-            String createIPsTableSQL = """
+            String createIPsTableSQL = String.format("""
                 CREATE TABLE IF NOT EXISTS player_ips (
-                    id BIGINT PRIMARY KEY AUTO_INCREMENT,
-                    uuid VARCHAR(36) NOT NULL,
-                    ip_address VARCHAR(45) NOT NULL,
-                    first_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    last_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    UNIQUE KEY unique_uuid_ip (uuid, ip_address)
+                    id %s PRIMARY KEY %s,
+                    uuid %s NOT NULL,
+                    ip_address %s NOT NULL,
+                    first_seen %s DEFAULT CURRENT_TIMESTAMP,
+                    last_seen %s DEFAULT CURRENT_TIMESTAMP,
+                    %s unique_uuid_ip (uuid, ip_address)
                 )
-                """;
+                """, bigInt, autoInc, varchar36, varchar45, timestamp, timestamp, uniqueKey);
             executeUpdate(createIPsTableSQL, stmt -> {});
 
             // Indizes für schnelle Lookups
