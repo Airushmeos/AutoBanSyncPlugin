@@ -413,6 +413,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         public void onPlayerLogin(UUID uuid, String playerName, String ipAddress, String serverName) {
             Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
                 try {
+                    plugin.getLogger().info("[IP-Debug] Storing login for " + playerName + " (" + uuid + ") with IP: " + ipAddress);
                     // Spieler-Profil aktualisieren oder erstellen
                     String upsertPlayerSQL = """
                         INSERT INTO player_data (uuid, current_name, first_join, last_login, current_session_start, last_ip, is_online)
@@ -1291,6 +1292,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
         // Spieler-Login in Datenbank registrieren
         String ipAddress = player.getAddress() != null ? player.getAddress().getAddress().getHostAddress() : "Unbekannt";
+        getLogger().info("[IP-Debug] Player " + player.getName() + " (" + player.getUniqueId() + ") joined with IP: " + ipAddress);
         String serverName = getConfig().getString("server-name", "In-Game");
         if (playerDatabase != null) {
             playerDatabase.onPlayerLogin(player.getUniqueId(), player.getName(), ipAddress, serverName);
