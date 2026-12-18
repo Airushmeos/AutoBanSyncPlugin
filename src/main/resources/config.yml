@@ -52,6 +52,11 @@ database:
       idle-timeout: 600000
       max-lifetime: 1800000
 
+  # Local Ban Listener Einstellungen (nur bei MySQL für Multi-Server Sync)
+  local-ban-listener:
+    # Intervall in Sekunden, in dem die Datenbank auf neue Bans geprüft wird
+    interval-seconds: 5
+
 # Spieler-Datenbank Einstellungen
 player-database:
   # Login/Logout-Historie aktivieren
