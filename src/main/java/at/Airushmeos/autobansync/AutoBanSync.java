@@ -345,14 +345,10 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             boolean mysqlSuccess = false;
             if ("mysql".equalsIgnoreCase(dbType)) {
                 try {
-                    plugin.getLogger().info("[LocalBanDB] Versuche MySQL-Verbindung...");
                     initializeMySQL();
                     mysqlSuccess = true;
-                    plugin.getLogger().info("[LocalBanDB] MySQL-Verbindung ERFOLGREICH!");
                 } catch (Exception e) {
-                    plugin.getLogger().warning("[LocalBanDB] MySQL-Verbindung FEHLGESCHLAGEN: " + e.getClass().getSimpleName() + ": " + e.getMessage());
-                    plugin.getLogger().warning("[LocalBanDB] Fallback auf SQLite...");
-                    e.printStackTrace();
+                    plugin.getLogger().warning("MySQL-Verbindung fehlgeschlagen, fallback auf SQLite: " + e.getMessage());
                     mysqlSuccess = false;
                 }
             }
@@ -360,9 +356,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             if (!mysqlSuccess) {
                 dbType = "sqlite";
                 try {
-                    plugin.getLogger().info("[LocalBanDB] Initialisiere SQLite (Fallback)...");
                     initializeSQLite();
-                    plugin.getLogger().info("[LocalBanDB] SQLite initialisiert.");
                 } catch (Exception e) {
                     plugin.getLogger().log(Level.SEVERE, "Fehler beim Initialisieren der SQLite-Datenbank", e);
                     return;
@@ -400,9 +394,6 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
                 String url = String.format("jdbc:mysql://%s:%d/%s?%s", host, port, database, parameters);
 
-                plugin.getLogger().info("[LocalBanDB] MySQL Connection URL: " + url.replace(password, "***"));
-                plugin.getLogger().info("[LocalBanDB] MySQL User: " + username);
-
                 HikariConfig config = new HikariConfig();
                 config.setJdbcUrl(url);
                 config.setUsername(username);
@@ -417,10 +408,6 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                 dataSource = new HikariDataSource(config);
                 connection = dataSource.getConnection();
                 
-                plugin.getLogger().info("[LocalBanDB] MySQL Connection erfolgreich hergestellt!");
-                plugin.getLogger().info("[LocalBanDB] Connection URL: " + connection.getMetaData().getURL());
-                plugin.getLogger().info("[LocalBanDB] Connection User: " + connection.getMetaData().getUserName());
-                plugin.getLogger().info("[LocalBanDB] DB Product: " + connection.getMetaData().getDatabaseProductName() + " " + connection.getMetaData().getDatabaseProductVersion());
             } catch (SQLException e) {
                 throw new RuntimeException(e);
             }
@@ -1218,23 +1205,6 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                 while (rs.next()) {
                     bans.add(mapResultSet(rs));
                 }
-                if (!bans.isEmpty()) {
-                    plugin.getLogger().info("[LocalBanDB] " + bans.size() + " Bans gefunden seit " + sinceTimestamp + " (" + new java.util.Date(sinceTimestamp) + ")");
-                    for (LocalBanEntry ban : bans) {
-                        plugin.getLogger().info("[LocalBanDB]   - " + ban.playerName() + " created_at: " + ban.createdAt());
-                    }
-                } else {
-                    plugin.getLogger().info("[LocalBanDB] Keine Bans gefunden seit " + sinceTimestamp + " (" + new java.util.Date(sinceTimestamp) + ")");
-                }
-                
-                // Debug: Zeige Connection-Info
-                try {
-                    plugin.getLogger().info("[LocalBanDB] Connection URL: " + connection.getMetaData().getURL());
-                    plugin.getLogger().info("[LocalBanDB] Connection User: " + connection.getMetaData().getUserName());
-                    plugin.getLogger().info("[LocalBanDB] DB Product: " + connection.getMetaData().getDatabaseProductName() + " " + connection.getMetaData().getDatabaseProductVersion());
-                } catch (SQLException e) {
-                    plugin.getLogger().warning("[LocalBanDB] Konnte Connection-MetaData nicht lesen: " + e.getMessage());
-                }
             } catch (SQLException e) {
                 plugin.getLogger().warning("Fehler beim Abrufen neuer Bans: " + e.getMessage());
             }
@@ -1590,14 +1560,9 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
     private void startLocalBanListener() {
         // Nur bei MySQL (shared DB) sinnvoll
         String dbType = getConfig().getString("database.type", "sqlite");
-        getLogger().info("[LocalBanListener] Database type: " + dbType);
-        getLogger().info("[LocalBanListener] MySQL Host: " + getConfig().getString("database.mysql.host", "localhost"));
-        getLogger().info("[LocalBanListener] MySQL Database: " + getConfig().getString("database.mysql.database", "autobansync"));
-        getLogger().info("[LocalBanListener] lastLocalBanCheck initial: " + lastLocalBanCheck);
         
         // Nur bei MySQL (shared DB) sinnvoll
         if (!"mysql".equalsIgnoreCase(dbType)) {
-            getLogger().info("Local Ban Listener nicht gestartet (nur bei MySQL/Shared DB sinnvoll). Aktueller Typ: " + dbType);
             return;
         }
 
@@ -1605,11 +1570,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         if (intervalSeconds < 1) intervalSeconds = 1;
         long intervalTicks = intervalSeconds * 20L;
 
-        getLogger().info("Starte Local Ban Listener (Intervall: " + intervalSeconds + "s) für Multi-Server Sync...");
-
         localBanListenerTask = Bukkit.getScheduler().runTaskTimerAsynchronously(this, () -> {
-            getLogger().info("[LocalBanListener] Timer tick - prüfe auf neue Bans...");
-            getLogger().info("[LocalBanListener] lastLocalBanCheck: " + lastLocalBanCheck + " (" + new java.util.Date(lastLocalBanCheck) + ")");
             checkAndApplyNewLocalBans();
         }, intervalTicks, intervalTicks);
     }
@@ -1622,9 +1583,6 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         try {
             // Hole alle Bans aus der lokalen DB, die nach dem letzten Check erstellt wurden
             List<LocalBanDatabase.LocalBanEntry> newBans = localBanDatabase.getBansSince(lastLocalBanCheck);
-            if (!newBans.isEmpty()) {
-                getLogger().info("[LocalBanListener] " + newBans.size() + " neue Bans gefunden seit " + lastLocalBanCheck);
-            }
             if (newBans.isEmpty()) {
                 return;
             }
@@ -1632,25 +1590,15 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             lastLocalBanCheck = System.currentTimeMillis();
 
             for (LocalBanDatabase.LocalBanEntry ban : newBans) {
-                getLogger().info("[LocalBanListener] Wende Ban an: " + ban.playerName() + " (von " + ban.staffName() + ")");
                 // Prüfen ob Ban bereits in Bukkit BanList ist
                 BanList banList = Bukkit.getBanList(BanList.Type.NAME);
                 if (banList.isBanned(ban.playerName())) {
-                    getLogger().info("[LocalBanListener] " + ban.playerName() + " bereits in BanList, überspringe.");
                     continue; // Bereits gebannt
                 }
 
                 // Ban lokal anwenden
                 Date expiry = ban.isPermanent() ? null : ban.expiresAt();
-                getLogger().info("[LocalBanListener] Füge Ban zur BanList hinzu: " + ban.playerName() + ", expiry: " + expiry + ", reason: " + ban.reason() + ", staff: " + ban.staffName());
                 banList.addBan(ban.playerName(), ban.reason(), expiry, ban.staffName());
-                
-                // Verifizieren dass Ban hinzugefügt wurde
-                if (banList.isBanned(ban.playerName())) {
-                    getLogger().info("[LocalBanListener] Ban erfolgreich in BanList eingetragen: " + ban.playerName());
-                } else {
-                    getLogger().warning("[LocalBanListener] Ban wurde NICHT in BanList eingetragen: " + ban.playerName());
-                }
 
                 // Falls Spieler online, kicken
                 Player target = Bukkit.getPlayer(ban.playerName());
@@ -1666,8 +1614,6 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                     );
                     target.kick(Component.text(kickMsg));
                 }
-
-                getLogger().info("Multi-Server Sync: Ban für " + ban.playerName() + " lokal angewendet (von " + ban.staffName() + ")");
             }
         } catch (Exception e) {
             getLogger().log(Level.WARNING, "Fehler beim Local Ban Listener: " + e.getMessage(), e);
