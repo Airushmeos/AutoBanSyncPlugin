@@ -248,7 +248,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         }
 
         public String formatMessage(String template, Map<String, String> placeholders) {
-            String result = template;
+            String result = colorize(template);
             for (Map.Entry<String, String> entry : placeholders.entrySet()) {
                 // Colorize placeholder values as well (e.g., display-name from reasons.yml)
                 String value = colorize(entry.getValue());
