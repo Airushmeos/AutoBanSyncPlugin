@@ -1205,7 +1205,12 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                     bans.add(mapResultSet(rs));
                 }
                 if (!bans.isEmpty()) {
-                    plugin.getLogger().info("[LocalBanDB] " + bans.size() + " Bans gefunden seit " + sinceTimestamp);
+                    plugin.getLogger().info("[LocalBanDB] " + bans.size() + " Bans gefunden seit " + sinceTimestamp + " (" + new java.util.Date(sinceTimestamp) + ")");
+                    for (LocalBanEntry ban : bans) {
+                        plugin.getLogger().info("[LocalBanDB]   - " + ban.playerName() + " created_at: " + ban.createdAt());
+                    }
+                } else {
+                    plugin.getLogger().info("[LocalBanDB] Keine Bans gefunden seit " + sinceTimestamp + " (" + new java.util.Date(sinceTimestamp) + ")");
                 }
             } catch (SQLException e) {
                 plugin.getLogger().warning("Fehler beim Abrufen neuer Bans: " + e.getMessage());
@@ -1563,6 +1568,9 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         // Nur bei MySQL (shared DB) sinnvoll
         String dbType = getConfig().getString("database.type", "sqlite");
         getLogger().info("[LocalBanListener] Database type: " + dbType);
+        getLogger().info("[LocalBanListener] MySQL Host: " + getConfig().getString("database.mysql.host", "localhost"));
+        getLogger().info("[LocalBanListener] MySQL Database: " + getConfig().getString("database.mysql.database", "autobansync"));
+        getLogger().info("[LocalBanListener] lastLocalBanCheck initial: " + lastLocalBanCheck);
         
         // Nur bei MySQL (shared DB) sinnvoll
         if (!"mysql".equalsIgnoreCase(dbType)) {
@@ -1578,6 +1586,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
         localBanListenerTask = Bukkit.getScheduler().runTaskTimerAsynchronously(this, () -> {
             getLogger().info("[LocalBanListener] Timer tick - prüfe auf neue Bans...");
+            getLogger().info("[LocalBanListener] lastLocalBanCheck: " + lastLocalBanCheck + " (" + new java.util.Date(lastLocalBanCheck) + ")");
             checkAndApplyNewLocalBans();
         }, intervalTicks, intervalTicks);
     }
