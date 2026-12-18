@@ -25,6 +25,38 @@ debug-mode: false
 passby-players: []
 blacklist-players: []
 
+# Datenbank Einstellungen (SQLite oder MySQL/MariaDB)
+database:
+  # Typ: "sqlite" oder "mysql"
+  type: "sqlite"
+  
+  # SQLite Einstellungen (nur bei type: sqlite)
+  sqlite:
+    # Dateiname der SQLite Datenbank (im Plugin-Ordner)
+    file: "playerdata.db"
+  
+  # MySQL/MariaDB Einstellungen (nur bei type: mysql)
+  mysql:
+    host: "localhost"
+    port: 3306
+    database: "autobansync"
+    username: "root"
+    password: ""
+    # Zusätzliche JDBC Parameter
+    parameters: "useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC"
+    # Connection Pool Einstellungen
+    pool:
+      max-size: 10
+      min-idle: 2
+      connection-timeout: 30000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+
+  # Local Ban Listener Einstellungen (nur bei MySQL für Multi-Server Sync)
+  local-ban-listener:
+    # Intervall in Sekunden, in dem die Datenbank auf neue Bans geprüft wird
+    interval-seconds: 5
+
 # Spieler-Datenbank Einstellungen
 player-database:
   # Login/Logout-Historie aktivieren
