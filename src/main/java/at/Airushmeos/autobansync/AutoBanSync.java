@@ -1604,12 +1604,21 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                 // Prüfen ob Ban bereits in Bukkit BanList ist
                 BanList banList = Bukkit.getBanList(BanList.Type.NAME);
                 if (banList.isBanned(ban.playerName())) {
+                    getLogger().info("[LocalBanListener] " + ban.playerName() + " bereits in BanList, überspringe.");
                     continue; // Bereits gebannt
                 }
 
                 // Ban lokal anwenden
                 Date expiry = ban.isPermanent() ? null : ban.expiresAt();
+                getLogger().info("[LocalBanListener] Füge Ban zur BanList hinzu: " + ban.playerName() + ", expiry: " + expiry + ", reason: " + ban.reason() + ", staff: " + ban.staffName());
                 banList.addBan(ban.playerName(), ban.reason(), expiry, ban.staffName());
+                
+                // Verifizieren dass Ban hinzugefügt wurde
+                if (banList.isBanned(ban.playerName())) {
+                    getLogger().info("[LocalBanListener] Ban erfolgreich in BanList eingetragen: " + ban.playerName());
+                } else {
+                    getLogger().warning("[LocalBanListener] Ban wurde NICHT in BanList eingetragen: " + ban.playerName());
+                }
 
                 // Falls Spieler online, kicken
                 Player target = Bukkit.getPlayer(ban.playerName());
@@ -1629,7 +1638,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                 getLogger().info("Multi-Server Sync: Ban für " + ban.playerName() + " lokal angewendet (von " + ban.staffName() + ")");
             }
         } catch (Exception e) {
-            getLogger().warning("Fehler beim Local Ban Listener: " + e.getMessage());
+            getLogger().log(Level.WARNING, "Fehler beim Local Ban Listener: " + e.getMessage(), e);
         }
     }
 
