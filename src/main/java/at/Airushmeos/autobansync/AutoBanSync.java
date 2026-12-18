@@ -623,6 +623,8 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                     }
                 }
 
+                plugin.getLogger().info("[AltAccount] Player " + uuid + " has IPs: " + playerIps);
+
                 if (playerIps.isEmpty()) {
                     return altAccounts;
                 }
@@ -649,6 +651,8 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                         }
                     }
                 }
+
+                plugin.getLogger().info("[AltAccount] Found other players with shared IPs: " + ipToUuids);
 
                 // AltAccountInfo Objekte erstellen
                 for (Map.Entry<String, Set<String>> entry : ipToUuids.entrySet()) {
