@@ -1,0 +1,55 @@
+name: Minecraft Plugin Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release-Version (z. B. 1.0.0)'
+        required: true
+        type: string
+
+      release_name:
+        description: 'Name des Releases'
+        required: true
+        default: 'Minecraft Plugin Release'
+        type: string
+
+      prerelease:
+        description: 'Als Pre-Release veröffentlichen?'
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and Publish Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          ref: master
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Maven Build
+        run: mvn -B clean verify
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ inputs.version }}
+          name: ${{ inputs.release_name }} v${{ inputs.version }}
+          generate_release_notes: true
+          prerelease: ${{ inputs.prerelease }}
+          files: target/*.jar
+          fail_on_unmatched_files: true
