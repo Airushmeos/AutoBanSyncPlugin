@@ -2526,8 +2526,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             // Ausgabe
             sender.sendMessage(Component.text("§6--- Spieler-Informationen ---"));
             sender.sendMessage(Component.text("§7Name: §f" + profile.currentName()));
-            sender.sendMessage(Component.text("§7UUID: §f" + profile.uuid()));
-            sender.sendMessage(Component.text("§7Gesamtspielzeit: §f" + playtimeFormatted));
+            sender.sendMessage(Component.text("§7Spielzeit: §f" + playtimeFormatted));
 
             if (altAccounts.isEmpty()) {
                 sender.sendMessage(Component.text("§7Alt-Accounts: §fKeine gefunden"));
