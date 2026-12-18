@@ -1,4 +1,4 @@
-name: Minecraft Plugin CI/CD
+name: Minecraft Plugin CI
 
 on:
   push:
@@ -10,14 +10,13 @@ on:
       - opened
       - synchronize
       - reopened
-      - closed
     branches:
       - master
 
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -45,14 +44,3 @@ jobs:
           path: target/*.jar
           if-no-files-found: error
           retention-days: 30
-
-      - name: Create GitHub Release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: build-${{ github.run_number }}
-          name: Minecraft Plugin Build #${{ github.run_number }}
-          generate_release_notes: true
-          make_latest: true
-          files: target/*.jar
-          fail_on_unmatched_files: true
