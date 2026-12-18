@@ -1832,7 +1832,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             String broadcastKey = expiry != null ? "broadcast-tempban" : "broadcast-ban";
             broadcastAction(broadcastKey, nameToBan, finalReason, duration, sender.getName(), banId, banType);
 
-            // Actionbar + Sound für alle Online-Spieler
+            // Actionbar + Sound nur für den Sender (der den Befehl ausgeführt hat)
             String actionbarMsg = expiry != null
                     ? "&aSpieler &e{player} &awurde für &e{duration} &agebannt"
                     : "&aSpieler &e{player} &awurde permanent gebannt";
@@ -1840,9 +1840,9 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                     ? Map.of("player", nameToBan, "duration", duration)
                     : Map.of("player", nameToBan);
             String formattedActionbar = plugin.getReasonConfigManager().formatMessage(actionbarMsg, actionbarPlaceholders);
-            for (Player p : Bukkit.getOnlinePlayers()) {
-                p.sendActionBar(Component.text(formattedActionbar));
-                p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_PLING, 1.0f, 1.0f);
+            if (sender instanceof Player senderPlayer) {
+                senderPlayer.sendActionBar(Component.text(formattedActionbar));
+                senderPlayer.playSound(senderPlayer.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_PLING, 1.0f, 1.0f);
             }
 
             // Send to API - use final copies for lambda
@@ -1920,14 +1920,14 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             // Broadcast
             broadcastAction("broadcast-tempban", nameToTb, finalReason, durationFormatted, sender.getName(), banId, "tempban");
 
-            // Actionbar + Sound für alle Online-Spieler
+            // Actionbar + Sound nur für den Sender (der den Befehl ausgeführt hat)
             String actionbarMsg = plugin.getReasonConfigManager().formatMessage(
                     "&aSpieler &e{player} &awurde für &e{duration} &agebannt",
                     Map.of("player", nameToTb, "duration", durationFormatted)
             );
-            for (Player p : Bukkit.getOnlinePlayers()) {
-                p.sendActionBar(Component.text(actionbarMsg));
-                p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_PLING, 1.0f, 1.0f);
+            if (sender instanceof Player senderPlayer) {
+                senderPlayer.sendActionBar(Component.text(actionbarMsg));
+                senderPlayer.playSound(senderPlayer.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_PLING, 1.0f, 1.0f);
             }
 
             // Send to API
@@ -1995,14 +1995,14 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             // Broadcast
             broadcastAction("broadcast-mute", nameToMute, finalReason, duration, sender.getName(), banId, "mute");
 
-            // Actionbar + Sound für alle Online-Spieler
+            // Actionbar + Sound nur für den Sender (der den Befehl ausgeführt hat)
             String actionbarMsg = plugin.getReasonConfigManager().formatMessage(
                     "&aSpieler &e{player} &awurde gemutet",
                     Map.of("player", nameToMute)
             );
-            for (Player p : Bukkit.getOnlinePlayers()) {
-                p.sendActionBar(Component.text(actionbarMsg));
-                p.playSound(p.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_PLING, 1.0f, 1.0f);
+            if (sender instanceof Player senderPlayer) {
+                senderPlayer.sendActionBar(Component.text(actionbarMsg));
+                senderPlayer.playSound(senderPlayer.getLocation(), org.bukkit.Sound.BLOCK_NOTE_BLOCK_PLING, 1.0f, 1.0f);
             }
 
             // Success message to sender
