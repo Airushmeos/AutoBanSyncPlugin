@@ -421,7 +421,6 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             String varchar45 = isMySQL ? "VARCHAR(45)" : "TEXT";
             String varchar64 = isMySQL ? "VARCHAR(64)" : "TEXT";
             String timestamp = isMySQL ? "TIMESTAMP" : "DATETIME";
-            String uniqueKey = isMySQL ? "UNIQUE KEY" : "UNIQUE";
 
             // Tabelle für Spieler-Profile
             String createPlayerTableSQL = String.format("""
@@ -454,17 +453,31 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                 """, bigInt, autoInc, varchar36, varchar16, timestamp, timestamp, bigInt, varchar45, varchar64);
             executeUpdate(createSessionsTableSQL, stmt -> {});
 
-            // Tabelle für IP-Historie
-            String createIPsTableSQL = String.format("""
-                CREATE TABLE IF NOT EXISTS player_ips (
-                    id %s PRIMARY KEY %s,
-                    uuid %s NOT NULL,
-                    ip_address %s NOT NULL,
-                    first_seen %s DEFAULT CURRENT_TIMESTAMP,
-                    last_seen %s DEFAULT CURRENT_TIMESTAMP,
-                    %s unique_uuid_ip (uuid, ip_address)
-                )
-                """, bigInt, autoInc, varchar36, varchar45, timestamp, timestamp, uniqueKey);
+            // Tabelle für IP-Historie (SQLite: UNIQUE ohne Namen, MySQL: UNIQUE KEY name)
+            String createIPsTableSQL;
+            if (isMySQL) {
+                createIPsTableSQL = String.format("""
+                    CREATE TABLE IF NOT EXISTS player_ips (
+                        id %s PRIMARY KEY %s,
+                        uuid %s NOT NULL,
+                        ip_address %s NOT NULL,
+                        first_seen %s DEFAULT CURRENT_TIMESTAMP,
+                        last_seen %s DEFAULT CURRENT_TIMESTAMP,
+                        UNIQUE KEY unique_uuid_ip (uuid, ip_address)
+                    )
+                    """, bigInt, autoInc, varchar36, varchar45, timestamp, timestamp);
+            } else {
+                createIPsTableSQL = String.format("""
+                    CREATE TABLE IF NOT EXISTS player_ips (
+                        id %s PRIMARY KEY %s,
+                        uuid %s NOT NULL,
+                        ip_address %s NOT NULL,
+                        first_seen %s DEFAULT CURRENT_TIMESTAMP,
+                        last_seen %s DEFAULT CURRENT_TIMESTAMP,
+                        UNIQUE (uuid, ip_address)
+                    )
+                    """, bigInt, autoInc, varchar36, varchar45, timestamp, timestamp);
+            }
             executeUpdate(createIPsTableSQL, stmt -> {});
 
             // Indizes für schnelle Lookups
