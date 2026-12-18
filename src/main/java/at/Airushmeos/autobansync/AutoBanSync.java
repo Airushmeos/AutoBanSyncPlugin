@@ -1713,9 +1713,9 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             Date expiry = null;
             String duration = ""; // Formatted duration string for messages
 
-            // If no duration from reason, use default ban duration from config
+            // If no duration from reason, use default ban duration from config (fallback: 30d)
             if (durationStr.isEmpty()) {
-                durationStr = plugin.getConfig().getString("default-ban-duration", "");
+                durationStr = plugin.getConfig().getString("default-ban-duration", "30d");
             }
 
             // Parse duration if provided
@@ -2124,14 +2124,19 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                         if (duration.startsWith(prefix)) completions.add(duration);
                     });
                 } else if (args.length >= 2) {
-                    // Reason completion - DEFAULT: show @-prefixed reasons from config
+                    // Reason completion - ONLY show @-prefixed predefined reasons from config
                     String lastArg = args[args.length - 1];
                     String actionType = cmdLabel.equals("ban") ? "ban" : (cmdLabel.equals("tempban") ? "tempban" : "mute");
                     String prefix = lastArg.toLowerCase();
                     
-                    // Always show @-prefixed predefined reasons first (from reasons.yml)
+                    // Only show @-prefixed predefined reasons that have a valid reason text configured for this action type
                     List<Reason> reasons = plugin.getReasonConfigManager().getReasonsForAction(actionType);
                     for (Reason reason : reasons) {
+                        String reasonText = reason.getReasonFor(actionType);
+                        // Skip reasons that don't have a configured reason text for this action
+                        if (reasonText == null || reasonText.isEmpty()) {
+                            continue;
+                        }
                         String key = reason.getKey();
                         String display = reason.getDisplayName();
                         if (key.toLowerCase().startsWith(prefix) ||
@@ -2140,21 +2145,6 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                             completions.add("@" + key);
                         }
                     }
-                    
-                    // Also show manual suggestions (without @) as fallback
-                    List.of(
-                        "Cheaten", "Hacks", "Cheats", "Aimbot", "Wallhack", "Flyhack", "Speedhack",
-                        "Beleidigung", "Toxisch", "Belästigung", "Rassismus", "Sexismus",
-                        "Spam", "Chat-Spam", "Command-Spam", "Werbung", "Server-Werbung",
-                        "Griefing", "Base-Griefing", "Farm-Griefing", "Loot-Stealing",
-                        "Bugusing", "Exploit", "Dupe", "Glitch", "X-Ray",
-                        "Team-Beleidigung", "Staff-Beleidigung", "Admin-Beleidigung",
-                        "Unangemessener Name", "Unangemessener Skin", "Verstößt gegen Regeln",
-                        "VPN", "Proxy", "Alt-Account", "Ban-Evasion",
-                        "Regelverstoß", "Stören", "Trolling", "Griefing-Versuch"
-                    ).forEach(reason -> {
-                        if (reason.toLowerCase().startsWith(prefix)) completions.add(reason);
-                    });
                 }
                 return completions;
             }
@@ -2298,14 +2288,19 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                         }
                     }
                 } else if (args.length >= 3 && (args[0].equalsIgnoreCase("ban") || args[0].equalsIgnoreCase("tempban") || args[0].equalsIgnoreCase("mute"))) {
-                    // Reason completion for /autobansync ban/tempban/mute subcommands - DEFAULT: show @-prefixed reasons
+                    // Reason completion for /autobansync ban/tempban/mute subcommands - ONLY show @-prefixed reasons
                     String lastArg = args[args.length - 1];
                     String actionType = args[0].toLowerCase();
                     String prefix = lastArg.toLowerCase();
                     
-                    // Always show @-prefixed predefined reasons first (from reasons.yml)
+                    // Only show @-prefixed predefined reasons that have a valid reason text configured for this action type
                     List<Reason> reasons = plugin.getReasonConfigManager().getReasonsForAction(actionType);
                     for (Reason reason : reasons) {
+                        String reasonText = reason.getReasonFor(actionType);
+                        // Skip reasons that don't have a configured reason text for this action
+                        if (reasonText == null || reasonText.isEmpty()) {
+                            continue;
+                        }
                         String key = reason.getKey();
                         String display = reason.getDisplayName();
                         if (key.toLowerCase().startsWith(prefix) ||
@@ -2314,21 +2309,6 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                             completions.add("@" + key);
                         }
                     }
-                    
-                    // Also show manual suggestions (without @) as fallback
-                    List.of(
-                        "Cheaten", "Hacks", "Cheats", "Aimbot", "Wallhack", "Flyhack", "Speedhack",
-                        "Beleidigung", "Toxisch", "Belästigung", "Rassismus", "Sexismus",
-                        "Spam", "Chat-Spam", "Command-Spam", "Werbung", "Server-Werbung",
-                        "Griefing", "Base-Griefing", "Farm-Griefing", "Loot-Stealing",
-                        "Bugusing", "Exploit", "Dupe", "Glitch", "X-Ray",
-                        "Team-Beleidigung", "Staff-Beleidigung", "Admin-Beleidigung",
-                        "Unangemessener Name", "Unangemessener Skin", "Verstößt gegen Regeln",
-                        "VPN", "Proxy", "Alt-Account", "Ban-Evasion",
-                        "Regelverstoß", "Stören", "Trolling", "Griefing-Versuch"
-                    ).forEach(reason -> {
-                        if (reason.toLowerCase().startsWith(prefix)) completions.add(reason);
-                    });
                 }
             }
             return completions;
