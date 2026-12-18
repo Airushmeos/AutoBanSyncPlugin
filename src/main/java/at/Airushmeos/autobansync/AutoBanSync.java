@@ -635,7 +635,10 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                 Map<String, String> uuidToName = new HashMap<>();
 
                 String placeholders = String.join(",", Collections.nCopies(playerIps.size(), "?"));
-                String findSql = "SELECT DISTINCT uuid, current_name, ip_address FROM player_ips WHERE ip_address IN (" + placeholders + ")";
+                // Join mit player_data um current_name zu bekommen
+                String findSql = "SELECT DISTINCT pi.uuid, pd.current_name, pi.ip_address FROM player_ips pi " +
+                        "JOIN player_data pd ON pi.uuid = pd.uuid " +
+                        "WHERE pi.ip_address IN (" + placeholders + ")";
                 try (PreparedStatement stmt = connection.prepareStatement(findSql)) {
                     for (int i = 0; i < playerIps.size(); i++) {
                         stmt.setString(i + 1, playerIps.get(i));
