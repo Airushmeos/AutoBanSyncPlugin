@@ -1,0 +1,36 @@
+name: Minecraft Plugin Development Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Development Plugin
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Development Branch
+        uses: actions/checkout@v4
+        with:
+          ref: development
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Maven Build
+        run: mvn -B clean verify
+
+      - name: Upload Development Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: minecraft-plugin-development
+          path: target/*.jar
+          if-no-files-found: error
+          retention-days: 30
