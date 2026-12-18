@@ -345,10 +345,14 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             boolean mysqlSuccess = false;
             if ("mysql".equalsIgnoreCase(dbType)) {
                 try {
+                    plugin.getLogger().info("[LocalBanDB] Versuche MySQL-Verbindung...");
                     initializeMySQL();
                     mysqlSuccess = true;
+                    plugin.getLogger().info("[LocalBanDB] MySQL-Verbindung ERFOLGREICH!");
                 } catch (Exception e) {
-                    plugin.getLogger().warning("MySQL-Verbindung fehlgeschlagen, fallback auf SQLite: " + e.getMessage());
+                    plugin.getLogger().warning("[LocalBanDB] MySQL-Verbindung FEHLGESCHLAGEN: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+                    plugin.getLogger().warning("[LocalBanDB] Fallback auf SQLite...");
+                    e.printStackTrace();
                     mysqlSuccess = false;
                 }
             }
@@ -356,7 +360,9 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             if (!mysqlSuccess) {
                 dbType = "sqlite";
                 try {
+                    plugin.getLogger().info("[LocalBanDB] Initialisiere SQLite (Fallback)...");
                     initializeSQLite();
+                    plugin.getLogger().info("[LocalBanDB] SQLite initialisiert.");
                 } catch (Exception e) {
                     plugin.getLogger().log(Level.SEVERE, "Fehler beim Initialisieren der SQLite-Datenbank", e);
                     return;
