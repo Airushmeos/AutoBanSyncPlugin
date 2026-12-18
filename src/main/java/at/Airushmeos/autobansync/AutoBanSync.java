@@ -324,6 +324,506 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
     }
 
     /**
+     * Zentrale Spielerdaten-Verwaltung (SQLite)
+     * Verwaltet Spieler-Profile, Login-Historie, IP-Historie und Spielzeit
+     */
+    public static class PlayerDatabase {
+        private final AutoBanSync plugin;
+        private Connection connection;
+
+        public PlayerDatabase(AutoBanSync plugin) {
+            this.plugin = plugin;
+            initializeDatabase();
+        }
+
+        private void initializeDatabase() {
+            try {
+                File dbFile = new File(plugin.getDataFolder(), "bans.db");
+                String url = "jdbc:sqlite:" + dbFile.getAbsolutePath();
+                connection = DriverManager.getConnection(url);
+
+                // Tabelle für Spieler-Profile
+                String createPlayerTableSQL = """
+                    CREATE TABLE IF NOT EXISTS player_data (
+                        uuid TEXT PRIMARY KEY NOT NULL,
+                        current_name TEXT NOT NULL,
+                        first_join TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        last_login TIMESTAMP,
+                        last_logout TIMESTAMP,
+                        total_playtime_seconds BIGINT DEFAULT 0,
+                        current_session_start TIMESTAMP,
+                        last_ip TEXT,
+                        is_online BOOLEAN DEFAULT FALSE
+                    )
+                    """;
+                try (Statement stmt = connection.createStatement()) {
+                    stmt.execute(createPlayerTableSQL);
+                }
+
+                // Tabelle für Login/Logout-Historie
+                String createSessionsTableSQL = """
+                    CREATE TABLE IF NOT EXISTS player_sessions (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        uuid TEXT NOT NULL,
+                        player_name TEXT NOT NULL,
+                        login_time TIMESTAMP NOT NULL,
+                        logout_time TIMESTAMP,
+                        duration_seconds BIGINT,
+                        ip_address TEXT,
+                        server_name TEXT
+                    )
+                    """;
+                try (Statement stmt = connection.createStatement()) {
+                    stmt.execute(createSessionsTableSQL);
+                }
+
+                // Tabelle für IP-Historie
+                String createIPsTableSQL = """
+                    CREATE TABLE IF NOT EXISTS player_ips (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        uuid TEXT NOT NULL,
+                        ip_address TEXT NOT NULL,
+                        first_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        last_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        UNIQUE(uuid, ip_address)
+                    )
+                    """;
+                try (Statement stmt = connection.createStatement()) {
+                    stmt.execute(createIPsTableSQL);
+                }
+
+                // Indizes für schnelle Lookups
+                try (Statement stmt = connection.createStatement()) {
+                    stmt.execute("CREATE INDEX IF NOT EXISTS idx_player_name ON player_data(current_name)");
+                    stmt.execute("CREATE INDEX IF NOT EXISTS idx_sessions_uuid ON player_sessions(uuid)");
+                    stmt.execute("CREATE INDEX IF NOT EXISTS idx_sessions_login_time ON player_sessions(login_time)");
+                    stmt.execute("CREATE INDEX IF NOT EXISTS idx_ips_uuid ON player_ips(uuid)");
+                    stmt.execute("CREATE INDEX IF NOT EXISTS idx_ips_ip ON player_ips(ip_address)");
+                }
+
+                plugin.getLogger().info("Spieler-Datenbank initialisiert: " + dbFile.getAbsolutePath());
+            } catch (SQLException e) {
+                plugin.getLogger().log(Level.SEVERE, "Fehler beim Initialisieren der Spieler-Datenbank", e);
+            }
+        }
+
+        /**
+         * Registriert einen Spieler-Login (asynchron)
+         */
+        public void onPlayerLogin(UUID uuid, String playerName, String ipAddress, String serverName) {
+            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+                try {
+                    // Spieler-Profil aktualisieren oder erstellen
+                    String upsertPlayerSQL = """
+                        INSERT INTO player_data (uuid, current_name, first_join, last_login, current_session_start, last_ip, is_online)
+                        VALUES (?, ?, COALESCE((SELECT first_join FROM player_data WHERE uuid = ?), CURRENT_TIMESTAMP), CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, TRUE)
+                        ON CONFLICT(uuid) DO UPDATE SET
+                            current_name = excluded.current_name,
+                            last_login = CURRENT_TIMESTAMP,
+                            current_session_start = CURRENT_TIMESTAMP,
+                            last_ip = excluded.last_ip,
+                            is_online = TRUE
+                        """;
+                    try (PreparedStatement stmt = connection.prepareStatement(upsertPlayerSQL)) {
+                        stmt.setString(1, uuid.toString());
+                        stmt.setString(2, playerName);
+                        stmt.setString(3, uuid.toString());
+                        stmt.setString(4, ipAddress);
+                        stmt.executeUpdate();
+                    }
+
+                    // Session-Eintrag erstellen
+                    String insertSessionSQL = """
+                        INSERT INTO player_sessions (uuid, player_name, login_time, ip_address, server_name)
+                        VALUES (?, ?, CURRENT_TIMESTAMP, ?, ?)
+                        """;
+                    try (PreparedStatement stmt = connection.prepareStatement(insertSessionSQL, Statement.RETURN_GENERATED_KEYS)) {
+                        stmt.setString(1, uuid.toString());
+                        stmt.setString(2, playerName);
+                        stmt.setString(3, ipAddress);
+                        stmt.setString(4, serverName);
+                        stmt.executeUpdate();
+                    }
+
+                    // IP-Historie aktualisieren
+                    String upsertIPSQL = """
+                        INSERT INTO player_ips (uuid, ip_address, first_seen, last_seen)
+                        VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                        ON CONFLICT(uuid, ip_address) DO UPDATE SET
+                            last_seen = CURRENT_TIMESTAMP
+                        """;
+                    try (PreparedStatement stmt = connection.prepareStatement(upsertIPSQL)) {
+                        stmt.setString(1, uuid.toString());
+                        stmt.setString(2, ipAddress);
+                        stmt.executeUpdate();
+                    }
+
+                } catch (SQLException e) {
+                    plugin.getLogger().log(Level.WARNING, "Fehler beim Registrieren des Logins für " + playerName, e);
+                }
+            });
+        }
+
+        /**
+         * Registriert einen Spieler-Logout (asynchron)
+         */
+        public void onPlayerLogout(UUID uuid, String playerName) {
+            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+                try {
+                    // Aktuelle Session finden und aktualisieren
+                    String updateSessionSQL = """
+                        UPDATE player_sessions
+                        SET logout_time = CURRENT_TIMESTAMP,
+                            duration_seconds = CAST((julianday(CURRENT_TIMESTAMP) - julianday(login_time)) * 86400 AS INTEGER)
+                        WHERE uuid = ? AND logout_time IS NULL
+                        """;
+                    try (PreparedStatement stmt = connection.prepareStatement(updateSessionSQL)) {
+                        stmt.setString(1, uuid.toString());
+                        stmt.executeUpdate();
+                    }
+
+                    // Gesamtspielzeit aktualisieren und Spieler als offline markieren
+                    String updatePlayerSQL = """
+                        UPDATE player_data
+                        SET last_logout = CURRENT_TIMESTAMP,
+                            current_session_start = NULL,
+                            is_online = FALSE,
+                            total_playtime_seconds = total_playtime_seconds + COALESCE((
+                                SELECT SUM(duration_seconds)
+                                FROM player_sessions
+                                WHERE uuid = ? AND logout_time IS NOT NULL
+                                AND duration_seconds IS NOT NULL
+                            ), 0) - COALESCE((
+                                SELECT SUM(duration_seconds)
+                                FROM player_sessions
+                                WHERE uuid = ? AND logout_time IS NOT NULL
+                                AND duration_seconds IS NOT NULL
+                                AND login_time > COALESCE((SELECT last_logout FROM player_data WHERE uuid = ?), '1970-01-01')
+                            ), 0)
+                        WHERE uuid = ?
+                        """;
+                    try (PreparedStatement stmt = connection.prepareStatement(updatePlayerSQL)) {
+                        stmt.setString(1, uuid.toString());
+                        stmt.setString(2, uuid.toString());
+                        stmt.setString(3, uuid.toString());
+                        stmt.setString(4, uuid.toString());
+                        stmt.executeUpdate();
+                    }
+
+                    // Einfacherer Ansatz: Spielzeit nur für diese Session addieren
+                    String updatePlaytimeSQL = """
+                        UPDATE player_data
+                        SET total_playtime_seconds = total_playtime_seconds + (
+                            SELECT COALESCE(SUM(duration_seconds), 0)
+                            FROM player_sessions
+                            WHERE uuid = ? AND logout_time IS NOT NULL
+                            AND duration_seconds IS NOT NULL
+                            AND login_time > COALESCE((SELECT last_logout FROM player_data WHERE uuid = ?), '1970-01-01')
+                        )
+                        WHERE uuid = ?
+                        """;
+                    try (PreparedStatement stmt = connection.prepareStatement(updatePlaytimeSQL)) {
+                        stmt.setString(1, uuid.toString());
+                        stmt.setString(2, uuid.toString());
+                        stmt.setString(3, uuid.toString());
+                        stmt.executeUpdate();
+                    }
+
+                } catch (SQLException e) {
+                    plugin.getLogger().log(Level.WARNING, "Fehler beim Registrieren des Logouts für " + playerName, e);
+                }
+            });
+        }
+
+        /**
+         * Holt Spieler-Informationen anhand UUID oder Name
+         */
+        public Optional<PlayerProfile> getPlayerProfile(String identifier) {
+            try {
+                String sql;
+                if (identifier.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")) {
+                    sql = "SELECT * FROM player_data WHERE uuid = ?";
+                } else {
+                    sql = "SELECT * FROM player_data WHERE current_name = ?";
+                }
+
+                try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+                    stmt.setString(1, identifier);
+                    ResultSet rs = stmt.executeQuery();
+                    if (rs.next()) {
+                        return Optional.of(mapPlayerProfile(rs));
+                    }
+                }
+            } catch (SQLException e) {
+                plugin.getLogger().warning("Fehler beim Abrufen des Spieler-Profils: " + e.getMessage());
+            }
+            return Optional.empty();
+        }
+
+        /**
+         * Holt Login-Historie für einen Spieler
+         */
+        public List<PlayerSession> getPlayerSessions(String uuid, int limit) {
+            List<PlayerSession> sessions = new ArrayList<>();
+            try {
+                String sql = "SELECT * FROM player_sessions WHERE uuid = ? ORDER BY login_time DESC LIMIT ?";
+                try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+                    stmt.setString(1, uuid);
+                    stmt.setInt(2, limit);
+                    ResultSet rs = stmt.executeQuery();
+                    while (rs.next()) {
+                        sessions.add(mapPlayerSession(rs));
+                    }
+                }
+            } catch (SQLException e) {
+                plugin.getLogger().warning("Fehler beim Abrufen der Sessions: " + e.getMessage());
+            }
+            return sessions;
+        }
+
+        /**
+         * Holt IP-Historie für einen Spieler
+         */
+        public List<PlayerIP> getPlayerIPs(String uuid) {
+            List<PlayerIP> ips = new ArrayList<>();
+            try {
+                String sql = "SELECT * FROM player_ips WHERE uuid = ? ORDER BY last_seen DESC";
+                try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+                    stmt.setString(1, uuid);
+                    ResultSet rs = stmt.executeQuery();
+                    while (rs.next()) {
+                        ips.add(mapPlayerIP(rs));
+                    }
+                }
+            } catch (SQLException e) {
+                plugin.getLogger().warning("Fehler beim Abrufen der IPs: " + e.getMessage());
+            }
+            return ips;
+        }
+
+        /**
+         * Aktualisiert den Spielernamen (bei Namensänderung)
+         */
+        public void updatePlayerName(UUID uuid, String newName) {
+            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+                try {
+                    String sql = "UPDATE player_data SET current_name = ? WHERE uuid = ?";
+                    try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+                        stmt.setString(1, newName);
+                        stmt.setString(2, uuid.toString());
+                        stmt.executeUpdate();
+                    }
+                } catch (SQLException e) {
+                    plugin.getLogger().warning("Fehler beim Aktualisieren des Spielernamens: " + e.getMessage());
+                }
+            });
+        }
+
+        /**
+         * Prüft ob ein Spieler aktuell online ist (laut DB)
+         */
+        public boolean isPlayerOnline(UUID uuid) {
+            try {
+                String sql = "SELECT is_online FROM player_data WHERE uuid = ?";
+                try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+                    stmt.setString(1, uuid.toString());
+                    ResultSet rs = stmt.executeQuery();
+                    if (rs.next()) {
+                        return rs.getBoolean("is_online");
+                    }
+                }
+            } catch (SQLException e) {
+                plugin.getLogger().warning("Fehler beim Prüfen des Online-Status: " + e.getMessage());
+            }
+            return false;
+        }
+
+        /**
+         * Holt alle Spieler, die laut DB noch online sind (für Cleanup bei Server-Neustart)
+         */
+        public List<String> getStuckOnlinePlayers() {
+            List<String> players = new ArrayList<>();
+            try {
+                String sql = "SELECT uuid, current_name FROM player_data WHERE is_online = TRUE";
+                try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+                    ResultSet rs = stmt.executeQuery();
+                    while (rs.next()) {
+                        players.add(rs.getString("uuid") + ":" + rs.getString("current_name"));
+                    }
+                }
+            } catch (SQLException e) {
+                plugin.getLogger().warning("Fehler beim Abrufen der 'stuck' Online-Spieler: " + e.getMessage());
+            }
+            return players;
+        }
+
+        /**
+         * Setzt Spieler als offline (für Cleanup bei Server-Neustart)
+         */
+        public void forceOffline(UUID uuid) {
+            Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+                try {
+                    // Offene Sessions schließen
+                    String updateSessionSQL = """
+                        UPDATE player_sessions
+                        SET logout_time = CURRENT_TIMESTAMP,
+                            duration_seconds = CAST((julianday(CURRENT_TIMESTAMP) - julianday(login_time)) * 86400 AS INTEGER)
+                        WHERE uuid = ? AND logout_time IS NULL
+                        """;
+                    try (PreparedStatement stmt = connection.prepareStatement(updateSessionSQL)) {
+                        stmt.setString(1, uuid.toString());
+                        stmt.executeUpdate();
+                    }
+
+                    // Spieler als offline markieren
+                    String updatePlayerSQL = "UPDATE player_data SET is_online = FALSE, current_session_start = NULL WHERE uuid = ?";
+                    try (PreparedStatement stmt = connection.prepareStatement(updatePlayerSQL)) {
+                        stmt.setString(1, uuid.toString());
+                        stmt.executeUpdate();
+                    }
+                } catch (SQLException e) {
+                    plugin.getLogger().warning("Fehler beim Force-Offline: " + e.getMessage());
+                }
+            });
+        }
+
+        private PlayerProfile mapPlayerProfile(ResultSet rs) throws SQLException {
+            return new PlayerProfile(
+                    rs.getString("uuid"),
+                    rs.getString("current_name"),
+                    rs.getTimestamp("first_join"),
+                    rs.getTimestamp("last_login"),
+                    rs.getTimestamp("last_logout"),
+                    rs.getLong("total_playtime_seconds"),
+                    rs.getTimestamp("current_session_start"),
+                    rs.getString("last_ip"),
+                    rs.getBoolean("is_online")
+            );
+        }
+
+        private PlayerSession mapPlayerSession(ResultSet rs) throws SQLException {
+            return new PlayerSession(
+                    rs.getInt("id"),
+                    rs.getString("uuid"),
+                    rs.getString("player_name"),
+                    rs.getTimestamp("login_time"),
+                    rs.getTimestamp("logout_time"),
+                    rs.getLong("duration_seconds"),
+                    rs.getString("ip_address"),
+                    rs.getString("server_name")
+            );
+        }
+
+        private PlayerIP mapPlayerIP(ResultSet rs) throws SQLException {
+            return new PlayerIP(
+                    rs.getInt("id"),
+                    rs.getString("uuid"),
+                    rs.getString("ip_address"),
+                    rs.getTimestamp("first_seen"),
+                    rs.getTimestamp("last_seen")
+            );
+        }
+
+        public void close() {
+            if (connection != null) {
+                try {
+                    connection.close();
+                } catch (SQLException e) {
+                    plugin.getLogger().warning("Fehler beim Schließen der Spieler-Datenbank: " + e.getMessage());
+                }
+            }
+        }
+
+        /**
+         * Repräsentiert ein Spieler-Profil
+         */
+        public record PlayerProfile(
+                String uuid,
+                String currentName,
+                Timestamp firstJoin,
+                Timestamp lastLogin,
+                Timestamp lastLogout,
+                long totalPlaytimeSeconds,
+                Timestamp currentSessionStart,
+                String lastIp,
+                boolean isOnline
+        ) {
+            public long getCurrentSessionPlaytime() {
+                if (currentSessionStart != null && isOnline) {
+                    return (System.currentTimeMillis() - currentSessionStart.getTime()) / 1000;
+                }
+                return 0;
+            }
+
+            public long getTotalPlaytimeWithCurrent() {
+                return totalPlaytimeSeconds + getCurrentSessionPlaytime();
+            }
+
+            public String formatPlaytime(long seconds) {
+                long weeks = seconds / 604800;
+                long days = (seconds % 604800) / 86400;
+                long hours = (seconds % 86400) / 3600;
+                long minutes = (seconds % 3600) / 60;
+                long secs = seconds % 60;
+
+                StringBuilder sb = new StringBuilder();
+                if (weeks > 0) sb.append(weeks).append("w ");
+                if (days > 0) sb.append(days).append("d ");
+                if (hours > 0) sb.append(hours).append("h ");
+                if (minutes > 0) sb.append(minutes).append("m ");
+                if (secs > 0 || sb.isEmpty()) sb.append(secs).append("s");
+                return sb.toString().trim();
+            }
+        }
+
+        /**
+         * Repräsentiert eine Spieler-Session (Login/Logout)
+         */
+        public record PlayerSession(
+                int id,
+                String uuid,
+                String playerName,
+                Timestamp loginTime,
+                Timestamp logoutTime,
+                long durationSeconds,
+                String ipAddress,
+                String serverName
+        ) {
+            public boolean isActive() {
+                return logoutTime == null;
+            }
+
+            public String getFormattedDuration() {
+                if (durationSeconds <= 0) return "Unbekannt";
+                long weeks = durationSeconds / 604800;
+                long days = (durationSeconds % 604800) / 86400;
+                long hours = (durationSeconds % 86400) / 3600;
+                long minutes = (durationSeconds % 3600) / 60;
+                long secs = durationSeconds % 60;
+
+                StringBuilder sb = new StringBuilder();
+                if (weeks > 0) sb.append(weeks).append("w ");
+                if (days > 0) sb.append(days).append("d ");
+                if (hours > 0) sb.append(hours).append("h ");
+                if (minutes > 0) sb.append(minutes).append("m ");
+                if (secs > 0 || sb.isEmpty()) sb.append(secs).append("s");
+                return sb.toString().trim();
+            }
+        }
+
+        /**
+         * Repräsentiert eine IP-Adresse in der Historie
+         */
+        public record PlayerIP(
+                int id,
+                String uuid,
+                String ipAddress,
+                Timestamp firstSeen,
+                Timestamp lastSeen
+        ) {}
+    }
+
+    /**
      * Lokale SQLite-Datenbank für Ban-IDs und Metadaten
      * Speichert lokale Bans mit eindeutigen IDs für den Ban-Screen
      */
@@ -502,6 +1002,21 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             return false;
         }
 
+        /**
+         * Löscht alle Ban-Einträge aus der lokalen Datenbank (Banlog clearen)
+         */
+        public boolean clearBanLog() {
+            String sql = "DELETE FROM local_bans";
+            try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+                int deleted = stmt.executeUpdate();
+                plugin.getLogger().info("Banlog geleert: " + deleted + " Einträge entfernt.");
+                return true;
+            } catch (SQLException e) {
+                plugin.getLogger().log(Level.SEVERE, "Fehler beim Leeren des Banlogs", e);
+                return false;
+            }
+        }
+
         private LocalBanEntry mapResultSet(ResultSet rs) throws SQLException {
             return new LocalBanEntry(
                     rs.getInt("id"),
@@ -560,6 +1075,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
     private BukkitTask syncTask;
     private ReasonConfigManager reasonConfigManager;
     private LocalBanDatabase localBanDatabase;
+    private PlayerDatabase playerDatabase;
 
     @Override
     public void onEnable() {
@@ -567,6 +1083,9 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
         // Initialize LocalBanDatabase (SQLite for local ban IDs)
         this.localBanDatabase = new LocalBanDatabase(this);
+
+        // Initialize PlayerDatabase (SQLite for player data, sessions, IPs)
+        this.playerDatabase = new PlayerDatabase(this);
 
         // Initialize ReasonConfigManager (loads reasons.yml and messages.yml)
         this.reasonConfigManager = new ReasonConfigManager(this);
@@ -581,7 +1100,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             getCommand("autobansync").setTabCompleter(cmdHandler);
         }
         // Standalone commands registrieren
-        for (String cmdName : List.of("ban", "tempban", "mute", "banreasons")) {
+        for (String cmdName : List.of("ban", "tempban", "mute", "banreasons", "baninfo", "playerinfo", "playerlogin")) {
             if (getCommand(cmdName) != null) {
                 getCommand(cmdName).setExecutor(cmdHandler);
                 getCommand(cmdName).setTabCompleter(cmdHandler);
@@ -590,9 +1109,15 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
         restartSyncTask();
 
-        if (getConfig().getBoolean("sync-on-startup", true)) {
+        // Startup-Sync nur ausführen, wenn auto-sync-enabled true ist
+        if (getConfig().getBoolean("sync-on-startup", true) && getConfig().getBoolean("auto-sync-enabled", true)) {
             syncService.runSync(false);
+        } else if (getConfig().getBoolean("sync-on-startup", true) && !getConfig().getBoolean("auto-sync-enabled", true)) {
+            getLogger().info("Startup-Sync übersprungen, da auto-sync-enabled: false ist.");
         }
+
+        // Cleanup: Spieler, die beim letzten Server-Neustart noch als online markiert waren, als offline setzen
+        cleanupStuckOnlinePlayers();
 
         getLogger().info("AutoBanSync v1.2.0 erfolgreich aktiviert.");
     }
@@ -605,12 +1130,43 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         if (localBanDatabase != null) {
             localBanDatabase.close();
         }
+        if (playerDatabase != null) {
+            playerDatabase.close();
+        }
         getLogger().info("AutoBanSync deaktiviert.");
+    }
+
+    /**
+     * Bereinigt Spieler, die beim Server-Neustart noch als online markiert waren
+     */
+    private void cleanupStuckOnlinePlayers() {
+        if (playerDatabase == null) return;
+        List<String> stuckPlayers = playerDatabase.getStuckOnlinePlayers();
+        if (!stuckPlayers.isEmpty()) {
+            getLogger().info("Bereinige " + stuckPlayers.size() + " Spieler, die beim Neustart noch als online markiert waren.");
+            for (String entry : stuckPlayers) {
+                String[] parts = entry.split(":", 2);
+                if (parts.length == 2) {
+                    try {
+                        UUID uuid = UUID.fromString(parts[0]);
+                        playerDatabase.forceOffline(uuid);
+                    } catch (IllegalArgumentException e) {
+                        getLogger().warning("Ungültige UUID in stuck-online Cleanup: " + parts[0]);
+                    }
+                }
+            }
+        }
     }
 
     public void restartSyncTask() {
         if (syncTask != null) {
             syncTask.cancel();
+        }
+
+        // Auto-Sync Timer nur starten, wenn auto-sync-enabled true ist
+        if (!getConfig().getBoolean("auto-sync-enabled", true)) {
+            getLogger().info("Auto-Sync ist deaktiviert (auto-sync-enabled: false). Kein automatischer Sync-Timer gestartet.");
+            return;
         }
 
         int intervalMinutes = getConfig().getInt("sync-interval-minutes", 10);
@@ -634,6 +1190,10 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         return localBanDatabase;
     }
 
+    public PlayerDatabase getPlayerDatabase() {
+        return playerDatabase;
+    }
+
     @EventHandler
     public void onPlayerJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
@@ -647,6 +1207,23 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                 banList.addBan(player.getName(), reason, (Date) null, "AutoBanSync-Blacklist");
             }
             player.kick(Component.text("Du wurdest aufgrund eines Blacklist-Eintrags permanent gebannt."));
+            return;
+        }
+
+        // Spieler-Login in Datenbank registrieren
+        String ipAddress = player.getAddress() != null ? player.getAddress().getAddress().getHostAddress() : "Unbekannt";
+        String serverName = getConfig().getString("server-name", "In-Game");
+        if (playerDatabase != null) {
+            playerDatabase.onPlayerLogin(player.getUniqueId(), player.getName(), ipAddress, serverName);
+        }
+    }
+
+    @EventHandler
+    public void onPlayerQuit(org.bukkit.event.player.PlayerQuitEvent event) {
+        Player player = event.getPlayer();
+        // Spieler-Logout in Datenbank registrieren
+        if (playerDatabase != null) {
+            playerDatabase.onPlayerLogout(player.getUniqueId(), player.getName());
         }
     }
 
@@ -821,6 +1398,13 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
         public synchronized void runSync(boolean manual) {
             if (!plugin.getConfig().getBoolean("enabled", true)) return;
+            if (!plugin.getConfig().getBoolean("auto-sync-enabled", true)) {
+                if (manual) {
+                    plugin.getLogger().info("Auto-Sync ist deaktiviert. Manuelle Synchronisierung wird trotzdem ausgeführt.");
+                } else {
+                    return; // Automatischer Sync deaktiviert
+                }
+            }
             if (isSyncing) return;
             isSyncing = true;
 
@@ -1017,7 +1601,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         public boolean onCommand(@NotNull CommandSender sender, @NotNull Command command, @NotNull String label, @NotNull String[] args) {
             String cmdLabel = label.toLowerCase();
 
-            // Standalone commands: /ban, /tempban, /mute, /banreasons, /baninfo
+            // Standalone commands: /ban, /tempban, /mute, /banreasons, /baninfo, /playerinfo, /playerlogin, /banlog
             if (cmdLabel.equals("ban")) {
                 return handleBan(sender, args);
             } else if (cmdLabel.equals("tempban")) {
@@ -1028,6 +1612,12 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                 return handleBanReasons(sender, args);
             } else if (cmdLabel.equals("baninfo")) {
                 return handleBanInfo(sender, args);
+            } else if (cmdLabel.equals("playerinfo")) {
+                return handlePlayerInfo(sender, args);
+            } else if (cmdLabel.equals("playerlogin")) {
+                return handlePlayerLogin(sender, args);
+            } else if (cmdLabel.equals("banlog")) {
+                return handleBanLog(sender, args);
             }
 
             // /autobansync subcommands
@@ -1604,6 +2194,67 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                 return completions;
             }
 
+            // /playerinfo tab completion
+            if (cmdLabel.equals("playerinfo")) {
+                if (args.length == 1) {
+                    // Player name completion (online + offline who have played before)
+                    String prefix = args[0].toLowerCase();
+                    for (Player p : Bukkit.getOnlinePlayers()) {
+                        if (p.getName().toLowerCase().startsWith(prefix)) {
+                            completions.add(p.getName());
+                        }
+                    }
+                    for (OfflinePlayer op : Bukkit.getOfflinePlayers()) {
+                        if (op.hasPlayedBefore() && op.getName() != null && op.getName().toLowerCase().startsWith(prefix)) {
+                            if (!completions.contains(op.getName())) {
+                                completions.add(op.getName());
+                            }
+                        }
+                    }
+                }
+                return completions;
+            }
+
+            // /playerlogin tab completion
+            if (cmdLabel.equals("playerlogin")) {
+                if (args.length == 1) {
+                    // Player name completion (online + offline who have played before)
+                    String prefix = args[0].toLowerCase();
+                    for (Player p : Bukkit.getOnlinePlayers()) {
+                        if (p.getName().toLowerCase().startsWith(prefix)) {
+                            completions.add(p.getName());
+                        }
+                    }
+                    for (OfflinePlayer op : Bukkit.getOfflinePlayers()) {
+                        if (op.hasPlayedBefore() && op.getName() != null && op.getName().toLowerCase().startsWith(prefix)) {
+                            if (!completions.contains(op.getName())) {
+                                completions.add(op.getName());
+                            }
+                        }
+                    }
+                } else if (args.length == 2) {
+                    // Limit suggestions
+                    List.of("5", "10", "20", "50", "100").forEach(limit -> {
+                        if (limit.startsWith(args[1])) completions.add(limit);
+                    });
+                }
+                return completions;
+            }
+
+            // /banlog tab completion
+            if (cmdLabel.equals("banlog")) {
+                if (args.length == 1) {
+                    List.of("clear").forEach(sub -> {
+                        if (sub.startsWith(args[0].toLowerCase())) completions.add(sub);
+                    });
+                } else if (args.length == 2 && args[0].equalsIgnoreCase("clear")) {
+                    List.of("confirm").forEach(sub -> {
+                        if (sub.startsWith(args[1].toLowerCase())) completions.add(sub);
+                    });
+                }
+                return completions;
+            }
+
             // /autobansync subcommands
             if (sender.hasPermission("autobansync.admin")) {
                 if (args.length == 1) {
@@ -1758,6 +2409,255 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                     "duration", duration,
                     "api_synced", apiSynced
             ));
+            return true;
+        }
+
+        /**
+         * Handles the /playerinfo command to show comprehensive player information
+         */
+        private boolean handlePlayerInfo(CommandSender sender, String[] args) {
+            if (!sender.hasPermission("autobansync.ban")) {
+                sendMessage(sender, "error-no-permission");
+                return true;
+            }
+            if (args.length < 1) {
+                sendMessage(sender, "usage-playerinfo");
+                return true;
+            }
+
+            String query = args[0];
+            PlayerDatabase.PlayerProfile profile = null;
+            String uuid = null;
+            String name = null;
+
+            // Prüfen ob es eine UUID ist
+            if (query.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")) {
+                uuid = query;
+                java.util.Optional<PlayerDatabase.PlayerProfile> entry = plugin.getPlayerDatabase().getPlayerProfile(uuid);
+                if (entry.isPresent()) {
+                    profile = entry.get();
+                }
+            } else {
+                // Als Spielername behandeln
+                OfflinePlayer target = Bukkit.getOfflinePlayer(query);
+                name = target.getName() != null ? target.getName() : query;
+                uuid = target.hasPlayedBefore() ? target.getUniqueId().toString() : "";
+
+                if (!uuid.isEmpty()) {
+                    java.util.Optional<PlayerDatabase.PlayerProfile> entry = plugin.getPlayerDatabase().getPlayerProfile(uuid);
+                    if (entry.isPresent()) {
+                        profile = entry.get();
+                    }
+                }
+            }
+
+            if (profile == null) {
+                sendMessage(sender, "playerinfo-not-found", Map.of("player", query));
+                return true;
+            }
+
+            // Ban-Informationen abrufen
+            java.util.Optional<LocalBanDatabase.LocalBanEntry> latestBan = plugin.getLocalBanDatabase().getLatestBanForPlayer(profile.currentName(), profile.uuid());
+            boolean isBanned = latestBan.isPresent() && !latestBan.get().isExpired();
+            String banInfo = "";
+            if (isBanned) {
+                LocalBanDatabase.LocalBanEntry ban = latestBan.get();
+                String duration = ban.isPermanent() ? "Permanent" : formatDuration(
+                        (ban.expiresAt().getTime() - ban.createdAt().getTime()) / 1000
+                );
+                banInfo = "\n§7Aktueller Ban: §c" + ban.banType() + " §7| Grund: §f" + ban.reason() + " §7| Dauer: §f" + duration + " §7| Von: §f" + ban.staffName();
+            }
+
+            // IP-Historie abrufen
+            List<PlayerDatabase.PlayerIP> ips = plugin.getPlayerDatabase().getPlayerIPs(profile.uuid());
+            StringBuilder ipList = new StringBuilder();
+            for (int i = 0; i < Math.min(ips.size(), 5); i++) {
+                PlayerDatabase.PlayerIP ip = ips.get(i);
+                if (i > 0) ipList.append(", ");
+                ipList.append(ip.ipAddress());
+                if (ip.lastSeen() != null) {
+                    ipList.append(" §7(zuletzt: §f").append(ip.lastSeen().toLocalDateTime().format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm"))).append("§7)");
+                }
+            }
+            if (ips.size() > 5) {
+                ipList.append(" §7... und ").append(ips.size() - 5).append(" weitere");
+            }
+
+            // Online-Status prüfen (echter Server-Status)
+            boolean isOnlineNow = Bukkit.getPlayer(profile.uuid()) != null;
+            String onlineStatus = isOnlineNow ? "§aOnline" : "§cOffline";
+            if (profile.isOnline() && !isOnlineNow) {
+                onlineStatus += " §7(DB: Online, aber nicht auf Server)";
+            }
+
+            // Spielzeit formatieren
+            long totalPlaytime = profile.getTotalPlaytimeWithCurrent();
+            String playtimeFormatted = profile.formatPlaytime(totalPlaytime);
+
+            // Erste Join formatieren
+            String firstJoinStr = profile.firstJoin() != null
+                    ? profile.firstJoin().toLocalDateTime().format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss"))
+                    : "Unbekannt";
+
+            // Letzter Login formatieren
+            String lastLoginStr = profile.lastLogin() != null
+                    ? profile.lastLogin().toLocalDateTime().format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss"))
+                    : "Nie";
+
+            // Letzter Logout formatieren
+            String lastLogoutStr = profile.lastLogout() != null
+                    ? profile.lastLogout().toLocalDateTime().format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss"))
+                    : "Nie";
+
+            // Aktuelle Session
+            String currentSessionStr = "";
+            if (profile.isOnline() && profile.currentSessionStart() != null) {
+                long currentSessionSeconds = profile.getCurrentSessionPlaytime();
+                currentSessionStr = "\n§7Aktuelle Session: §f" + profile.formatPlaytime(currentSessionSeconds)
+                        + " §7(seit §f" + profile.currentSessionStart().toLocalDateTime().format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss")) + "§7)";
+            }
+
+            // Ausgabe
+            sender.sendMessage(Component.text("§6--- Spieler-Informationen ---"));
+            sender.sendMessage(Component.text("§7Name: §f" + profile.currentName()));
+            sender.sendMessage(Component.text("§7UUID: §f" + profile.uuid()));
+            sender.sendMessage(Component.text("§7Status: " + onlineStatus));
+            sender.sendMessage(Component.text("§7Erster Join: §f" + firstJoinStr));
+            sender.sendMessage(Component.text("§7Letzter Login: §f" + lastLoginStr));
+            sender.sendMessage(Component.text("§7Letzter Logout: §f" + lastLogoutStr));
+            sender.sendMessage(Component.text("§7Gesamtspielzeit: §f" + playtimeFormatted));
+            sender.sendMessage(Component.text("§7Letzte IP: §f" + (profile.lastIp() != null ? profile.lastIp() : "Unbekannt")));
+            sender.sendMessage(Component.text("§7IP-Historie (letzte 5): §f" + (ipList.length() > 0 ? ipList.toString() : "Keine")));
+            if (!currentSessionStr.isEmpty()) {
+                sender.sendMessage(Component.text(currentSessionStr));
+            }
+            if (!banInfo.isEmpty()) {
+                sender.sendMessage(Component.text(banInfo));
+            }
+
+            return true;
+        }
+
+        /**
+         * Handles the /playerlogin command to show login/logout history
+         */
+        private boolean handlePlayerLogin(CommandSender sender, String[] args) {
+            if (!sender.hasPermission("autobansync.ban")) {
+                sendMessage(sender, "error-no-permission");
+                return true;
+            }
+            if (args.length < 1) {
+                sendMessage(sender, "usage-playerlogin");
+                return true;
+            }
+
+            String query = args[0];
+            int limit = 20; // Standard-Limit
+            if (args.length > 1) {
+                try {
+                    limit = Integer.parseInt(args[1]);
+                    if (limit < 1) limit = 1;
+                    if (limit > 100) limit = 100;
+                } catch (NumberFormatException e) {
+                    sendMessage(sender, "error-invalid-number", Map.of("input", args[1]));
+                    return true;
+                }
+            }
+
+            String uuid = null;
+            String name = null;
+
+            // Prüfen ob es eine UUID ist
+            if (query.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")) {
+                uuid = query;
+            } else {
+                // Als Spielername behandeln
+                OfflinePlayer target = Bukkit.getOfflinePlayer(query);
+                name = target.getName() != null ? target.getName() : query;
+                uuid = target.hasPlayedBefore() ? target.getUniqueId().toString() : "";
+            }
+
+            if (uuid == null || uuid.isEmpty()) {
+                sendMessage(sender, "playerinfo-not-found", Map.of("player", query));
+                return true;
+            }
+
+            // Profil prüfen ob Spieler existiert
+            java.util.Optional<PlayerDatabase.PlayerProfile> profileOpt = plugin.getPlayerDatabase().getPlayerProfile(uuid);
+            if (profileOpt.isEmpty()) {
+                sendMessage(sender, "playerinfo-not-found", Map.of("player", query));
+                return true;
+            }
+
+            PlayerDatabase.PlayerProfile profile = profileOpt.get();
+            List<PlayerDatabase.PlayerSession> sessions = plugin.getPlayerDatabase().getPlayerSessions(uuid, limit);
+
+            if (sessions.isEmpty()) {
+                sender.sendMessage(Component.text("§6--- Login-Historie für §e" + profile.currentName() + " §6---"));
+                sender.sendMessage(Component.text("§7Keine Login-Daten gefunden."));
+                return true;
+            }
+
+            sender.sendMessage(Component.text("§6--- Login-Historie für §e" + profile.currentName() + " §6(Letzte " + sessions.size() + ") ---"));
+            
+            DateTimeFormatter timeFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss");
+            
+            for (PlayerDatabase.PlayerSession session : sessions) {
+                String loginStr = session.loginTime() != null
+                        ? session.loginTime().toLocalDateTime().format(timeFormatter)
+                        : "Unbekannt";
+                
+                String logoutStr = session.logoutTime() != null
+                        ? session.logoutTime().toLocalDateTime().format(timeFormatter)
+                        : "§aAktiv";
+                
+                String durationStr = session.getFormattedDuration();
+                String ipStr = session.ipAddress() != null ? session.ipAddress() : "Unbekannt";
+                String serverStr = session.serverName() != null ? session.serverName() : "Unbekannt";
+                
+                String statusColor = session.isActive() ? "§a" : "§7";
+                String line = String.format("§7#%d §8| §f%s §8→ §f%s §8| §e%s §8| §7IP: §f%s §8| §7Server: §f%s",
+                        session.id(), loginStr, logoutStr, durationStr, ipStr, serverStr);
+                
+                sender.sendMessage(Component.text(statusColor + line));
+            }
+
+            return true;
+        }
+
+        /**
+         * Handles the /banlog command to clear the ban log
+         */
+        private boolean handleBanLog(CommandSender sender, String[] args) {
+            if (!sender.hasPermission("autobansync.admin")) {
+                sendMessage(sender, "error-no-permission");
+                return true;
+            }
+
+            if (args.length == 0) {
+                sendMessage(sender, "usage-banlog");
+                return true;
+            }
+
+            String subCommand = args[0].toLowerCase();
+
+            if (subCommand.equals("clear")) {
+                // Bestätigung erforderlich
+                if (args.length < 2 || !args[1].equalsIgnoreCase("confirm")) {
+                    sendMessage(sender, "banlog-clear-confirm");
+                    return true;
+                }
+
+                boolean success = plugin.getLocalBanDatabase().clearBanLog();
+                if (success) {
+                    sendMessage(sender, "banlog-cleared");
+                } else {
+                    sendMessage(sender, "banlog-clear-error");
+                }
+                return true;
+            }
+
+            sendMessage(sender, "usage-banlog");
             return true;
         }
     }

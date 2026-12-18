@@ -78,3 +78,20 @@ messages:
   baninfo-header: "{prefix}&6--- Ban-Informationen für &e{player} &6---"
   baninfo-entry: "{prefix}&7Ban-ID: &f{id} &7| Typ: &f{type} &7| Grund: &f{reason} &7| Von: &f{staff} &7| Datum: &f{date} &7| Server: &f{server} &7| Dauer: &f{duration} &7| API-Sync: &f{api_synced}"
   baninfo-not-found: "{prefix}&cKein Ban-Eintrag gefunden für &e{player}"
+
+  # Player-Info Command
+  usage-playerinfo: "{prefix}&cVerwendung: &e/playerinfo <Spieler|UUID>"
+  playerinfo-not-found: "{prefix}&cKeine Spielerdaten gefunden für &e{player}"
+
+  # Player-Login Command
+  usage-playerlogin: "{prefix}&cVerwendung: &e/playerlogin <Spieler|UUID> [Limit]"
+  error-invalid-number: "{prefix}&cUngültige Zahl: &e{input}"
+
+  # Banlog Command
+  usage-banlog: "{prefix}&cVerwendung: &e/banlog <clear>"
+  banlog-clear-confirm: "{prefix}&cBist du sicher? Führe &e/banlog clear confirm &caus, um den Banlog zu leeren."
+  banlog-cleared: "{prefix}&aBanlog erfolgreich geleert."
+  banlog-clear-error: "{prefix}&cFehler beim Leeren des Banlogs."
+
+  # Command Usage (update existing)
+  usage-baninfo: "{prefix}&cVerwendung: &e/baninfo <Spieler|Ban-ID>"
