@@ -1713,9 +1713,9 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             Date expiry = null;
             String duration = ""; // Formatted duration string for messages
 
-            // If no duration from reason, use default ban duration from config
+            // If no duration from reason, use default ban duration from config (fallback: 30d)
             if (durationStr.isEmpty()) {
-                durationStr = plugin.getConfig().getString("default-ban-duration", "");
+                durationStr = plugin.getConfig().getString("default-ban-duration", "30d");
             }
 
             // Parse duration if provided
