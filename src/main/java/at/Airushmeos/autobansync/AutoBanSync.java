@@ -1783,13 +1783,21 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             String reasonKey = reasonResult.reasonKey;
 
             // Determine duration: use reason's ban duration if defined
-            // For /ban command: if no duration in reason config, it's a PERMANENT ban (no expiry)
+            // If no ban duration, fall back to tempban duration from the same reason
             String durationStr = reasonResult.duration;
+            if (durationStr.isEmpty()) {
+                // Try to get tempban duration as fallback
+                Reason reason = plugin.getReasonConfigManager().getReason(reasonKey);
+                if (reason != null) {
+                    durationStr = reason.getDurationFor("tempban");
+                }
+            }
+
             long durationSeconds = 0;
             Date expiry = null;
             String duration = ""; // Formatted duration string for messages
 
-            // Parse duration if provided in reason config
+            // Parse duration if provided in reason config (ban or tempban fallback)
             if (!durationStr.isEmpty()) {
                 durationSeconds = parseDuration(durationStr);
                 if (durationSeconds > 0) {
@@ -1797,7 +1805,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                     duration = formatDuration(durationSeconds);
                 }
             }
-            // If no duration from reason config, it's a permanent ban (expiry stays null)
+            // If no duration from reason config (neither ban nor tempban), it's a permanent ban (expiry stays null)
 
             // Generate local Ban-ID
             String banId = plugin.getLocalBanDatabase().generateBanId();
