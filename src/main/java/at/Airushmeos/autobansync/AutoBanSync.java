@@ -602,6 +602,81 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         }
 
         /**
+         * Findet Alt-Accounts (Spieler mit gemeinsamen IPs)
+         * @param uuid UUID des Spielers
+         * @return Liste von Alt-Account Informationen (UUID, Name, gemeinsame IPs)
+         */
+        public List<AltAccountInfo> findAltAccounts(String uuid) {
+            List<AltAccountInfo> altAccounts = new ArrayList<>();
+            try {
+                // Erst alle IPs des Spielers holen
+                List<String> playerIps = new ArrayList<>();
+                String ipSql = "SELECT DISTINCT ip_address FROM player_ips WHERE uuid = ?";
+                try (PreparedStatement stmt = connection.prepareStatement(ipSql)) {
+                    stmt.setString(1, uuid);
+                    ResultSet rs = stmt.executeQuery();
+                    while (rs.next()) {
+                        String ip = rs.getString("ip_address");
+                        if (ip != null && !ip.isEmpty() && !ip.equals("Unbekannt")) {
+                            playerIps.add(ip);
+                        }
+                    }
+                }
+
+                if (playerIps.isEmpty()) {
+                    return altAccounts;
+                }
+
+                // Für jede IP alle Spieler finden, die diese IP genutzt haben
+                Map<String, Set<String>> ipToUuids = new HashMap<>();
+                Map<String, String> uuidToName = new HashMap<>();
+
+                String placeholders = String.join(",", Collections.nCopies(playerIps.size(), "?"));
+                String findSql = "SELECT DISTINCT uuid, current_name, ip_address FROM player_ips WHERE ip_address IN (" + placeholders + ")";
+                try (PreparedStatement stmt = connection.prepareStatement(findSql)) {
+                    for (int i = 0; i < playerIps.size(); i++) {
+                        stmt.setString(i + 1, playerIps.get(i));
+                    }
+                    ResultSet rs = stmt.executeQuery();
+                    while (rs.next()) {
+                        String foundUuid = rs.getString("uuid");
+                        String name = rs.getString("current_name");
+                        String ip = rs.getString("ip_address");
+
+                        if (!foundUuid.equals(uuid)) {
+                            ipToUuids.computeIfAbsent(foundUuid, k -> new HashSet<>()).add(ip);
+                            uuidToName.put(foundUuid, name);
+                        }
+                    }
+                }
+
+                // AltAccountInfo Objekte erstellen
+                for (Map.Entry<String, Set<String>> entry : ipToUuids.entrySet()) {
+                    String altUuid = entry.getKey();
+                    Set<String> sharedIps = entry.getValue();
+                    String altName = uuidToName.getOrDefault(altUuid, "Unbekannt");
+                    altAccounts.add(new AltAccountInfo(altUuid, altName, new ArrayList<>(sharedIps)));
+                }
+
+                // Nach Anzahl gemeinsamer IPs sortieren (absteigend)
+                altAccounts.sort((a, b) -> Integer.compare(b.sharedIps().size(), a.sharedIps().size()));
+
+            } catch (SQLException e) {
+                plugin.getLogger().warning("Fehler beim Suchen von Alt-Accounts: " + e.getMessage());
+            }
+            return altAccounts;
+        }
+
+        /**
+         * Repräsentiert einen Alt-Account mit gemeinsamen IPs
+         */
+        public record AltAccountInfo(
+                String uuid,
+                String name,
+                List<String> sharedIps
+        ) {}
+
+        /**
          * Aktualisiert den Spielernamen (bei Namensänderung)
          */
         public void updatePlayerName(UUID uuid, String newName) {
@@ -2436,83 +2511,31 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                 return true;
             }
 
-            // Ban-Informationen abrufen
-            java.util.Optional<LocalBanDatabase.LocalBanEntry> latestBan = plugin.getLocalBanDatabase().getLatestBanForPlayer(profile.currentName(), profile.uuid());
-            boolean isBanned = latestBan.isPresent() && !latestBan.get().isExpired();
-            String banInfo = "";
-            if (isBanned) {
-                LocalBanDatabase.LocalBanEntry ban = latestBan.get();
-                String duration = ban.isPermanent() ? "Permanent" : formatDuration(
-                        (ban.expiresAt().getTime() - ban.createdAt().getTime()) / 1000
-                );
-                banInfo = "\n§7Aktueller Ban: §c" + ban.banType() + " §7| Grund: §f" + ban.reason() + " §7| Dauer: §f" + duration + " §7| Von: §f" + ban.staffName();
-            }
-
-            // IP-Historie abrufen
-            List<PlayerDatabase.PlayerIP> ips = plugin.getPlayerDatabase().getPlayerIPs(profile.uuid());
-            StringBuilder ipList = new StringBuilder();
-            for (int i = 0; i < Math.min(ips.size(), 5); i++) {
-                PlayerDatabase.PlayerIP ip = ips.get(i);
-                if (i > 0) ipList.append(", ");
-                ipList.append(ip.ipAddress());
-                if (ip.lastSeen() != null) {
-                    ipList.append(" §7(zuletzt: §f").append(ip.lastSeen().toLocalDateTime().format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm"))).append("§7)");
-                }
-            }
-            if (ips.size() > 5) {
-                ipList.append(" §7... und ").append(ips.size() - 5).append(" weitere");
-            }
-
-            // Online-Status prüfen (echter Server-Status)
-            boolean isOnlineNow = Bukkit.getPlayer(profile.uuid()) != null;
-            String onlineStatus = isOnlineNow ? "§aOnline" : "§cOffline";
-            if (profile.isOnline() && !isOnlineNow) {
-                onlineStatus += " §7(DB: Online, aber nicht auf Server)";
-            }
-
             // Spielzeit formatieren
             long totalPlaytime = profile.getTotalPlaytimeWithCurrent();
             String playtimeFormatted = profile.formatPlaytime(totalPlaytime);
 
-            // Erste Join formatieren
-            String firstJoinStr = profile.firstJoin() != null
-                    ? profile.firstJoin().toLocalDateTime().format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss"))
-                    : "Unbekannt";
-
-            // Letzter Login formatieren
-            String lastLoginStr = profile.lastLogin() != null
-                    ? profile.lastLogin().toLocalDateTime().format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss"))
-                    : "Nie";
-
-            // Letzter Logout formatieren
-            String lastLogoutStr = profile.lastLogout() != null
-                    ? profile.lastLogout().toLocalDateTime().format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss"))
-                    : "Nie";
-
-            // Aktuelle Session
-            String currentSessionStr = "";
-            if (profile.isOnline() && profile.currentSessionStart() != null) {
-                long currentSessionSeconds = profile.getCurrentSessionPlaytime();
-                currentSessionStr = "\n§7Aktuelle Session: §f" + profile.formatPlaytime(currentSessionSeconds)
-                        + " §7(seit §f" + profile.currentSessionStart().toLocalDateTime().format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss")) + "§7)";
-            }
+            // Alt-Accounts finden
+            List<PlayerDatabase.AltAccountInfo> altAccounts = plugin.getPlayerDatabase().findAltAccounts(profile.uuid());
 
             // Ausgabe
             sender.sendMessage(Component.text("§6--- Spieler-Informationen ---"));
             sender.sendMessage(Component.text("§7Name: §f" + profile.currentName()));
             sender.sendMessage(Component.text("§7UUID: §f" + profile.uuid()));
-            sender.sendMessage(Component.text("§7Status: " + onlineStatus));
-            sender.sendMessage(Component.text("§7Erster Join: §f" + firstJoinStr));
-            sender.sendMessage(Component.text("§7Letzter Login: §f" + lastLoginStr));
-            sender.sendMessage(Component.text("§7Letzter Logout: §f" + lastLogoutStr));
             sender.sendMessage(Component.text("§7Gesamtspielzeit: §f" + playtimeFormatted));
-            sender.sendMessage(Component.text("§7Letzte IP: §f" + (profile.lastIp() != null ? profile.lastIp() : "Unbekannt")));
-            sender.sendMessage(Component.text("§7IP-Historie (letzte 5): §f" + (ipList.length() > 0 ? ipList.toString() : "Keine")));
-            if (!currentSessionStr.isEmpty()) {
-                sender.sendMessage(Component.text(currentSessionStr));
-            }
-            if (!banInfo.isEmpty()) {
-                sender.sendMessage(Component.text(banInfo));
+
+            if (altAccounts.isEmpty()) {
+                sender.sendMessage(Component.text("§7Alt-Accounts: §fKeine gefunden"));
+            } else {
+                sender.sendMessage(Component.text("§7Alt-Accounts (§e" + altAccounts.size() + "§7):"));
+                for (PlayerDatabase.AltAccountInfo alt : altAccounts) {
+                    // Prüfen ob der Alt-Account gebannt ist
+                    boolean isAltBanned = plugin.getLocalBanDatabase().isPlayerBanned(alt.name(), alt.uuid());
+                    String color = isAltBanned ? "§c" : "§f";
+                    String bannedTag = isAltBanned ? " §c[GEBANNT]" : "";
+                    String sharedIpsStr = String.join(", ", alt.sharedIps());
+                    sender.sendMessage(Component.text("  §8- " + color + alt.name() + " §7(" + alt.uuid() + ")" + bannedTag + " §7| Gemeinsame IPs: §f" + sharedIpsStr));
+                }
             }
 
             return true;
