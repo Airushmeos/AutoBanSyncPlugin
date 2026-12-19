@@ -1714,6 +1714,22 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         String playerName = event.getName();
         UUID playerUuid = event.getUniqueId();
 
+        // Whitelist-Check: Spieler auf der Whitelist dürfen nicht vom Ban-Sync daran gehindert werden, beizutreten
+        List<String> whitelist = plugin.getConfig().getStringList("whitelist-players");
+        if (!whitelist.isEmpty()) {
+            String lowerName = playerName.toLowerCase();
+            String lowerUuid = playerUuid.toString().toLowerCase();
+            for (String whitelisted : whitelist) {
+                String lowerWhitelisted = whitelisted.toLowerCase();
+                if (lowerName.equals(lowerWhitelisted) || lowerUuid.equals(lowerWhitelisted)) {
+                    // Spieler ist auf der Whitelist, erlauben dem Spieler das Beitreten
+                    plugin.getLogger().info("Spieler " + playerName + " ist auf der Whitelist, Ban-Login-Sperre wird umgangen.");
+                    event.setResult(AsyncPlayerPreLoginEvent.Result.ALLOWED);
+                    return;
+                }
+            }
+        }
+
         BanList banList = Bukkit.getBanList(BanList.Type.NAME);
         if (banList.isBanned(playerName)) {
             org.bukkit.BanEntry banEntry = banList.getBanEntry(playerName);
@@ -1962,6 +1978,21 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
                 if (passbyList.contains(name) || (uuid != null && passbyList.contains(uuid.toString()))) {
                     continue;
+                }
+
+                // Whitelist-Check: Spieler auf der Whitelist dürfen nicht gebannt werden
+                List<String> whitelist = plugin.getConfig().getStringList("whitelist-players");
+                if (!whitelist.isEmpty()) {
+                    String lowerName = name.toLowerCase();
+                    String lowerUuid = (uuid != null ? uuid.toString() : "").toLowerCase();
+                    for (String whitelisted : whitelist) {
+                        String lowerWhitelisted = whitelisted.toLowerCase();
+                        if (lowerName.equals(lowerWhitelisted) || lowerUuid.equals(lowerWhitelisted)) {
+                            // Spieler ist auf der Whitelist, skippe dieses Ban
+                            plugin.getLogger().info("Spieler " + name + " ist auf der Whitelist, Ban wird übersprungen.");
+                            continue;
+                        }
+                    }
                 }
 
                 String reason = entry.reason() != null ? entry.reason() : "Kein Grund";
