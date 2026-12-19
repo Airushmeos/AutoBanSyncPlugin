@@ -240,6 +240,7 @@ messages:
 | `/autobansync mute <Spieler> [@Grund\|Grund]` | Synchronisiert einen Mute-Eintrag an die API | `autobansync.mute` |
 | `/autobansync token` | Zeigt Informationen zur aktuellen API-Konfiguration | `autobansync.admin` |
 | `/autobansync baninfo <Spieler\|Ban-ID>` | Zeigt Ban-Informationen an | `autobansync.ban` |
+| `/autobansync unban <Spieler\|Ban-ID>` | Entbannt einen Spieler & löscht lokalen Eintrag | `autobansync.ban` |
 | `/autobansync help` | Zeigt diese Hilfe an | `autobansync.admin` |
 
 ### Standalone-Befehle (kurz & direkt)
@@ -254,6 +255,7 @@ messages:
 | `/playerinfo <Spieler\|UUID>` | Zeigt umfassende Spieler-Infos (Profil, Spielzeit, Alt-Accounts) | `autobansync.ban` |
 | `/playerlogin <Spieler\|UUID> [Limit]` | Zeigt Login/Logout-Historie mit IPs und Servern | `autobansync.ban` |
 | `/banlog <clear [confirm]>` | Leert den lokalen Ban-Log (Audit-Log) | `autobansync.admin` |
+| `/unban <Spieler\|Ban-ID>` | Entbannt einen Spieler & löscht lokalen Eintrag | `autobansync.ban` |
 
 > **Berechtigungen:**
 > - `autobansync.admin` – Vollzugriff (Standard: OP)
@@ -311,6 +313,15 @@ Zeigt Login/Logout-Historie eines Spielers:
 
 Verwaltet den lokalen Ban-Log (Audit-Log):
 - `/banlog clear confirm` – Leert die komplette lokale Ban-Datenbank (unwiderruflich!)
+
+### `/unban` Command
+
+Entbannt einen Spieler und löscht den zugehörigen Eintrag aus der lokalen Ban-Datenbank:
+- Akzeptiert Spielername, UUID oder Ban-ID (Format: `ABS-YYYYMMDD-NNNN`)
+- Entfernt den Ban aus der Bukkit BanList
+- Löscht den Eintrag aus der lokalen SQLite-Datenbank (`bans.db`)
+- Sendet Broadcast-Nachricht an alle Online-Spieler
+- **Hinweis:** Der Eintrag wird **nicht** automatisch von der API gelöscht (API-seitiges Unban muss separat im Webpanel erfolgen)
 
 ---
 
@@ -402,7 +413,7 @@ Die fertige `.jar`-Datei befindet sich anschließend unter `target/`.
 - **Alt-Account Erkennung** via gemeinsamer IPs (`/playerinfo`)
 - **Lokale Ban-Datenbank** (SQLite): Ban-IDs im Format `ABS-YYYYMMDD-NNNN`
 - **Multi-Server Sync** via Local Ban Listener (nur MySQL)
-- **Neue Commands:** `/baninfo`, `/playerinfo`, `/playerlogin`, `/banlog`
+- **Neue Commands:** `/baninfo`, `/playerinfo`, `/playerlogin`, `/banlog`, `/unban`
 - Automatische Erstellung der Config-Dateien beim ersten Start
 - Automatische Config-Aktualisierung (fehlende Defaults werden hinzugefügt)
 - Fehlerhafte Config-Einträge verursachen keinen Plugin-Absturz
@@ -411,7 +422,7 @@ Die fertige `.jar`-Datei befindet sich anschließend unter `target/`.
 - Maven Build System
 - Verbesserte Tempban-Logik (API-Timestamp-basierte Expiry-Berechnung)
 - Actionbar-Benachrichtigungen & Sounds bei Bans/Mutes
-- Standalone-Befehle `/ban`, `/tempban`, `/mute`, `/banreasons`, `/baninfo`, `/playerinfo`, `/playerlogin`, `/banlog`
+- Standalone-Befehle `/ban`, `/tempban`, `/mute`, `/banreasons`, `/baninfo`, `/playerinfo`, `/playerlogin`, `/banlog`, `/unban`
 - Automatisches Unbannen bei API-Eintrag-Entfernung
 - Passby- & Blacklist-Support
 - HikariCP Connection Pool für MySQL

@@ -1226,6 +1226,45 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             }
         }
 
+        /**
+         * Löscht einen spezifischen Ban-Eintrag anhand der Ban-ID
+         */
+        public boolean deleteBan(String banId) {
+            String sql = "DELETE FROM local_bans WHERE ban_id = ?";
+            try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+                stmt.setString(1, banId);
+                int deleted = stmt.executeUpdate();
+                if (deleted > 0) {
+                    plugin.getLogger().info("Ban-Eintrag gelöscht: " + banId);
+                    return true;
+                }
+                return false;
+            } catch (SQLException e) {
+                plugin.getLogger().log(Level.WARNING, "Fehler beim Löschen des Ban-Eintrags: " + banId, e);
+                return false;
+            }
+        }
+
+        /**
+         * Löscht den neuesten Ban-Eintrag für einen Spieler
+         */
+        public boolean deleteLatestBanForPlayer(String playerName, String playerUuid) {
+            String sql = "DELETE FROM local_bans WHERE id = (SELECT id FROM local_bans WHERE player_name = ? OR player_uuid = ? ORDER BY created_at DESC LIMIT 1)";
+            try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+                stmt.setString(1, playerName);
+                stmt.setString(2, playerUuid);
+                int deleted = stmt.executeUpdate();
+                if (deleted > 0) {
+                    plugin.getLogger().info("Neuester Ban-Eintrag für Spieler gelöscht: " + playerName);
+                    return true;
+                }
+                return false;
+            } catch (SQLException e) {
+                plugin.getLogger().log(Level.WARNING, "Fehler beim Löschen des neuesten Ban-Eintrags für: " + playerName, e);
+                return false;
+            }
+        }
+
         private LocalBanEntry mapResultSet(ResultSet rs) throws SQLException {
             return new LocalBanEntry(
                     rs.getInt("id"),
@@ -2061,6 +2100,8 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                 return handlePlayerLogin(sender, args);
             } else if (cmdLabel.equals("banlog")) {
                 return handleBanLog(sender, args);
+            } else if (cmdLabel.equals("unban")) {
+                return handleUnban(sender, args);
             }
 
             // /autobansync subcommands
@@ -2111,6 +2152,9 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
                 case "baninfo":
                     return handleBanInfo(sender, args.length > 1 ? Arrays.copyOfRange(args, 1, args.length) : new String[0]);
+
+                case "unban":
+                    return handleUnban(sender, args.length > 1 ? Arrays.copyOfRange(args, 1, args.length) : new String[0]);
 
                 case "help":
                 default:
@@ -2759,6 +2803,28 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                     }
                 }
             }
+
+            // /unban tab completion
+            if (cmdLabel.equals("unban")) {
+                if (args.length == 1) {
+                    // Player name completion (online + offline who have played before)
+                    String prefix = args[0].toLowerCase();
+                    for (Player p : Bukkit.getOnlinePlayers()) {
+                        if (p.getName().toLowerCase().startsWith(prefix)) {
+                            completions.add(p.getName());
+                        }
+                    }
+                    for (OfflinePlayer op : Bukkit.getOfflinePlayers()) {
+                        if (op.hasPlayedBefore() && op.getName() != null && op.getName().toLowerCase().startsWith(prefix)) {
+                            if (!completions.contains(op.getName())) {
+                                completions.add(op.getName());
+                            }
+                        }
+                    }
+                }
+                return completions;
+            }
+
             return completions;
         }
 
@@ -3033,6 +3099,77 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             }
 
             sendMessage(sender, "usage-banlog");
+            return true;
+        }
+
+        /**
+         * Handles the /unban command to unban a player
+         */
+        private boolean handleUnban(CommandSender sender, String[] args) {
+            if (!sender.hasPermission("autobansync.ban")) {
+                sendMessage(sender, "error-no-permission");
+                return true;
+            }
+            if (args.length < 1) {
+                sendMessage(sender, "usage-unban");
+                return true;
+            }
+
+            String query = args[0];
+            String playerName = null;
+            String playerUuid = null;
+            String banId = null;
+
+            // Prüfen ob es eine Ban-ID ist (Format: ABS-YYYYMMDD-NNNN)
+            if (query.matches("ABS-\\d{8}-\\d{4}")) {
+                banId = query;
+                java.util.Optional<LocalBanDatabase.LocalBanEntry> entry = plugin.getLocalBanDatabase().getBanById(banId);
+                if (entry.isPresent()) {
+                    playerName = entry.get().playerName();
+                    playerUuid = entry.get().playerUuid();
+                }
+            } else {
+                // Als Spielername/UUID behandeln
+                OfflinePlayer target = Bukkit.getOfflinePlayer(query);
+                playerName = target.getName() != null ? target.getName() : query;
+                playerUuid = target.hasPlayedBefore() ? target.getUniqueId().toString() : "";
+            }
+
+            if (playerName == null || playerName.isEmpty()) {
+                sendMessage(sender, "unban-not-found", Map.of("player", query));
+                return true;
+            }
+
+            // Entbannen in Bukkit BanList
+            BanList banList = Bukkit.getBanList(BanList.Type.NAME);
+            boolean wasBanned = banList.isBanned(playerName);
+            if (wasBanned) {
+                banList.pardon(playerName);
+            }
+
+            // Aus lokaler Datenbank löschen
+            boolean deletedFromDb = false;
+            if (banId != null) {
+                deletedFromDb = plugin.getLocalBanDatabase().deleteBan(banId);
+            } else {
+                deletedFromDb = plugin.getLocalBanDatabase().deleteLatestBanForPlayer(playerName, playerUuid);
+            }
+
+            // Nachricht an Sender
+            if (wasBanned || deletedFromDb) {
+                sendMessage(sender, "unban-success", Map.of(
+                        "player", playerName,
+                        "staff", sender.getName()
+                ));
+            } else {
+                sendMessage(sender, "unban-not-banned", Map.of("player", playerName));
+            }
+
+            // Broadcast
+            if (wasBanned || deletedFromDb) {
+                broadcastAction("broadcast-unban", playerName, "", "", sender.getName(), banId != null ? banId : "manual", "unban");
+            }
+
             return true;
         }
     }
