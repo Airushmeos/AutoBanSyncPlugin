@@ -93,5 +93,16 @@ messages:
   banlog-cleared: "{prefix}&aBanlog erfolgreich geleert."
   banlog-clear-error: "{prefix}&cFehler beim Leeren des Banlogs."
 
+    # Unban Command
+    usage-unban: "{prefix}&cVerwendung: &e/unban <Spieler|Ban-ID>"
+    unban-success: "{prefix}&aSpieler &e{player} &awurde erfolgreich entbannt."
+    unban-not-banned: "{prefix}&cSpieler &e{player} &cist nicht gebannt."
+    unban-not-found: "{prefix}&cKein Ban-Eintrag gefunden für &e{player}"
+
+    # Broadcast Unban
+    broadcast-unban:
+      - "{prefix}&a&lUNBAN &8| &e{player} &7wurde entbannt."
+      - "{prefix}&7Von: &f{staff}"
+
   # Command Usage (update existing)
   usage-baninfo: "{prefix}&cVerwendung: &e/baninfo <Spieler|Ban-ID>"
