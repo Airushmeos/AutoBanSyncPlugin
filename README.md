@@ -14,14 +14,19 @@ Es ermöglicht globale Moderation, indem es Sperren (Bans, Tempbans und Mutes) i
   * **Push:** Ermöglicht das Bannen, temporäre Bannen und Muten direkt im Spiel mit automatischer Übertragung an die API.
 * **Zentrales Reason-System (AdvancedBan-ähnlich):** Vordefinierte Moderationsgründe in `reasons.yml` mit individueller Konfiguration für Ban/Tempban/Mute.
 * **Vollständig anpassbare Nachrichten:** Alle Nachrichten in `messages.yml` mit Platzhaltern, Farbcodes, Hex-Farben und mehrzeiligen Nachrichten.
-* **Befehlsunterstützung:** `/autobansync` mit Subcommands sowie Standalone-Befehle `/ban`, `/tempban`, `/mute`, `/banreasons`.
+* **Umfassende Befehlsunterstützung:** `/autobansync` mit Subcommands sowie Standalone-Befehle `/ban`, `/tempban`, `/mute`, `/banreasons`, `/baninfo`, `/playerinfo`, `/playerlogin`, `/banlog`.
 * **Präzises Entbannen (Unban-Sync):** Wenn ein Eintrag aus der API entfernt wird, wird der betroffene Spieler (falls er vom Plugin gebannt wurde) automatisch entbannt.
 * **Passby & Blacklist:**
   * **Passby-Liste:** Schützt bestimmte Spieler/UUIDs vor automatischen API-Sperren.
   * **Blacklist:** Kicked/Bannt gelistete Spieler direkt beim Betreten des Servers.
 * **Intelligente Tempban-Behandlung:** Ablaufdaten basieren auf dem ursprünglichen API-Timestamp, nicht auf dem Sync-Zeitpunkt – verhindert versehentliche Verlängerung bei jedem Sync.
-* **Actionbar-Benachrichtigungen & Sounds:** Visuelle und akustische Bestätigung bei Bans/Mutes für alle Online-Spieler.
-* **Standard Java HTTP-Client:** Nutzt moderne Java 21 Features ohne schwere externe Abhängigkeiten (nur Google Gson & Adventure API).
+* **Actionbar-Benachrichtigungen & Sounds:** Visuelle und akustische Bestätigung bei Bans/Mutes für den ausführenden Moderator.
+* **Spieler-Datenbank (SQLite/MySQL):** Speichert Spieler-Profile, Login/Logout-Historie, IP-Historie und Spielzeit.
+* **Alt-Account Erkennung:** Findet alternative Accounts basierend auf gemeinsamen IP-Adressen.
+* **Lokale Ban-Datenbank (SQLite):** Speichert lokale Ban-IDs und Metadaten für Ban-Screens und Audit-Logs.
+* **Multi-Server Sync (MySQL):** Bei Nutzung einer gemeinsamen MySQL-Datenbank werden neue Bans anderer Server in Echtzeit erkannt und lokal angewendet (Local Ban Listener).
+* **Automatische Config-Aktualisierung:** Fehlende Default-Werte werden beim Start automatisch hinzugefügt, bestehende Werte bleiben erhalten.
+* **Standard Java HTTP-Client:** Nutzt moderne Java 21 Features ohne schwere externe Abhängigkeiten (nur Google Gson, Adventure API & HikariCP).
 
 ---
 
@@ -53,18 +58,69 @@ api-token: "DEIN_PERSOENLICHER_TOKEN_HIER"
 # Synchronisations-Einstellungen
 sync-interval-minutes: 10
 sync-on-startup: true
+auto-sync-enabled: true
 connect-timeout-seconds: 10
 read-timeout-seconds: 10
 max-entries: 1000
 
+# Server-Name (wird an API gesendet)
+server-name: "In-Game"
+
 # Nachrichten & Präfixe
 ban-reason-prefix: "[AutoBanSync] "
 kick-message: "Du wurdest auf Basis einer verifizierten Server-Meldung gebannt."
+
+# Standard-Dauer für /ban Befehl (wenn kein @reason mit eigener Dauer verwendet wird)
+# Formate: 5m, 2h, 3d, 1w (leer = permanent)
+default-ban-duration: "30d"
 debug-mode: false
 
 # Ausnahmen & Direkt-Blacklist
 passby-players: []
 blacklist-players: []
+
+# Datenbank Einstellungen (SQLite oder MySQL/MariaDB)
+database:
+  # Typ: "sqlite" oder "mysql"
+  type: "sqlite"
+  
+  # SQLite Einstellungen (nur bei type: sqlite)
+  sqlite:
+    # Dateiname der SQLite Datenbank (im Plugin-Ordner)
+    file: "playerdata.db"
+  
+  # MySQL/MariaDB Einstellungen (nur bei type: mysql)
+  mysql:
+    host: "localhost"
+    port: 3306
+    database: "autobansync"
+    username: "root"
+    password: ""
+    # Zusätzliche JDBC Parameter
+    parameters: "useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC"
+    # Connection Pool Einstellungen (HikariCP)
+    pool:
+      max-size: 10
+      min-idle: 2
+      connection-timeout: 30000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+
+  # Local Ban Listener Einstellungen (nur bei MySQL für Multi-Server Sync)
+  local-ban-listener:
+    # Intervall in Sekunden, in dem die Datenbank auf neue Bans geprüft wird
+    interval-seconds: 5
+
+# Spieler-Datenbank Einstellungen
+player-database:
+  # Login/Logout-Historie aktivieren
+  track-sessions: true
+  # IP-Historie aktivieren
+  track-ips: true
+  # Maximale Anzahl Sessions pro Spieler (0 = unbegrenzt)
+  max-sessions-per-player: 0
+  # Automatische Bereinigung alter Sessions (Tage, 0 = deaktiviert)
+  cleanup-old-sessions-days: 90
 ```
 
 ### `reasons.yml` (Vordefinierte Moderationsgründe)
@@ -118,24 +174,40 @@ messages:
   ban-success:
     - "{prefix}&aSpieler &e{player} &awurde permanent gebannt."
     - "{prefix}&7Grund: &f{reason}"
-    - "{prefix}&7Von: &f{staff} &7| ID: &f{id}"
+    - "{prefix}&7Von: &f{staff} &7| Ban-ID: &f{id}"
 
   tempban-success:
     - "{prefix}&aSpieler &e{player} &awurde für &e{duration} &agebannt."
     - "{prefix}&7Grund: &f{reason}"
-    - "{prefix}&7Von: &f{staff} &7| ID: &f{id}"
+    - "{prefix}&7Von: &f{staff} &7| Ban-ID: &f{id}"
 
   mute-success:
     - "{prefix}&aSpieler &e{player} &awurde permanent gemutet."
     - "{prefix}&7Grund: &f{reason}"
-    - "{prefix}&7Von: &f{staff} &7| ID: &f{id}"
+    - "{prefix}&7Von: &f{staff} &7| Mute-ID: &f{id}"
 
   broadcast-ban:
     - "{prefix}&c&lBAN &8| &e{player} &7wurde permanent gebannt."
     - "{prefix}&7Grund: &f{reason}"
-    - "{prefix}&7Von: &f{staff}"
+    - "{prefix}&7Von: &f{staff} &7| Ban-ID: &f{id}"
 
-  # ... weitere Nachrichten (kick-ban, kick-tempban, kick-mute, error-*, usage-*, etc.)
+  broadcast-tempban:
+    - "{prefix}&c&lTEMPBAN &8| &e{player} &7wurde für &e{duration} &7gebannt."
+    - "{prefix}&7Grund: &f{reason}"
+    - "{prefix}&7Von: &f{staff} &7| Ban-ID: &f{id}"
+
+  broadcast-mute:
+    - "{prefix}&e&lMUTE &8| &e{player} &7wurde permanent gemutet."
+    - "{prefix}&7Grund: &f{reason}"
+    - "{prefix}&7Von: &f{staff} &7| Mute-ID: &f{id}"
+
+  kick-ban: "&cDu wurdest permanent vom Server gebannt.\n&7Grund: &f{reason}\n&7Von: &f{staff}\n&7Datum: &f{date}\n&7Server: &f{server}\n&7Ban-ID: &f{id}"
+
+  kick-tempban: "&cDu wurdest temporär vom Server gebannt.\n&7Grund: &f{reason}\n&7Dauer: &f{duration}\n&7Von: &f{staff}\n&7Datum: &f{date}\n&7Server: &f{server}\n&7Ban-ID: &f{id}"
+
+  kick-mute: "&cDu wurdest permanent gemutet.\n&7Grund: &f{reason}\n&7Von: &f{staff}\n&7Datum: &f{date}\n&7Server: &f{server}\n&7Mute-ID: &f{id}"
+
+  # ... weitere Nachrichten (error-*, usage-*, info-*, baninfo-*, playerinfo-*, banlog-*, etc.)
 ```
 
 **Unterstützte Platzhalter:**
@@ -150,6 +222,7 @@ messages:
 - `{prefix}` – Plugin-Prefix aus messages.yml
 
 **Farben:** Unterstützt `&` (Legacy) und `&#RRGGBB` (Hex-Farben).
+**Mehrzeilige Nachrichten:** Werden als YAML-Liste definiert (siehe `ban-success` oben).
 
 ---
 
@@ -166,6 +239,7 @@ messages:
 | `/autobansync tempban <Spieler> <Dauer> [@Grund\|Grund]` | Bannt einen Spieler temporär & sendet ihn an die API | `autobansync.ban` |
 | `/autobansync mute <Spieler> [@Grund\|Grund]` | Synchronisiert einen Mute-Eintrag an die API | `autobansync.mute` |
 | `/autobansync token` | Zeigt Informationen zur aktuellen API-Konfiguration | `autobansync.admin` |
+| `/autobansync baninfo <Spieler\|Ban-ID>` | Zeigt Ban-Informationen an | `autobansync.ban` |
 | `/autobansync help` | Zeigt diese Hilfe an | `autobansync.admin` |
 
 ### Standalone-Befehle (kurz & direkt)
@@ -176,6 +250,10 @@ messages:
 | `/tempban <Spieler> <Dauer> [@Grund\|Grund]` | Temporär bannen & an API syncen | `autobansync.ban` |
 | `/mute <Spieler> [@Grund\|Grund]` | Mute an die API senden | `autobansync.mute` |
 | `/banreasons <list\|reload>` | Verwaltet vordefinierte Gründe | `autobansync.admin` |
+| `/baninfo <Spieler\|Ban-ID>` | Zeigt detaillierte Ban-Informationen (lokal + API-Sync-Status) | `autobansync.ban` |
+| `/playerinfo <Spieler\|UUID>` | Zeigt umfassende Spieler-Infos (Profil, Spielzeit, Alt-Accounts) | `autobansync.ban` |
+| `/playerlogin <Spieler\|UUID> [Limit]` | Zeigt Login/Logout-Historie mit IPs und Servern | `autobansync.ban` |
+| `/banlog <clear [confirm]>` | Leert den lokalen Ban-Log (Audit-Log) | `autobansync.admin` |
 
 > **Berechtigungen:**
 > - `autobansync.admin` – Vollzugriff (Standard: OP)
@@ -209,6 +287,30 @@ Nutze `@` gefolgt vom Grund-Namen (Key aus `reasons.yml`) für vordefinierte Gr�
 | :--- | :--- |
 | `/banreasons list [ban\|tempban\|mute]` | Zeigt verfügbare Gründe für den Typ an (Standard: ban) |
 | `/banreasons reload` | Lädt `reasons.yml` und `messages.yml` neu |
+
+### `/baninfo` Command
+
+Zeigt detaillierte Informationen zu einem Ban-Eintrag aus der lokalen Datenbank:
+- Ban-ID, Typ, Grund, Staff, Datum, Server, Dauer, API-Sync-Status
+- Akzeptiert Spielername, UUID oder Ban-ID (Format: `ABS-YYYYMMDD-NNNN`)
+
+### `/playerinfo` Command
+
+Zeigt umfassende Spieler-Informationen:
+- Aktueller Name, UUID, Gesamtspielzeit (inkl. aktueller Session)
+- **Alt-Account Erkennung:** Listet alle Spieler mit gemeinsamen IPs, sortiert nach Anzahl gemeinsamer IPs
+- Markiert gebannte Alt-Accounts rot mit `[GEBANNT]` Tag
+
+### `/playerlogin` Command
+
+Zeigt Login/Logout-Historie eines Spielers:
+- Login-Zeit, Logout-Zeit (oder "Aktiv"), Dauer, IP-Adresse, Server-Name
+- Optional Limit (Standard: 20, Max: 100)
+
+### `/banlog` Command
+
+Verwaltet den lokalen Ban-Log (Audit-Log):
+- `/banlog clear confirm` – Leert die komplette lokale Ban-Datenbank (unwiderruflich!)
 
 ---
 
@@ -260,6 +362,20 @@ Das Plugin sendet folgende JSON-Struktur mit einem optionalen `Authorization: Be
 
 ---
 
+## Datenbank-Schema
+
+### SQLite (Standard)
+- **playerdata.db** – Spieler-Profile, Sessions, IPs
+- **bans.db** – Lokale Ban-Einträge mit IDs
+
+### MySQL (Optional, für Multi-Server)
+Bei Nutzung von MySQL mit gemeinsamer Datenbank:
+- Alle Server teilen sich `player_data`, `player_sessions`, `player_ips`, `local_bans`
+- **Local Ban Listener** prüft alle 5 Sekunden (konfigurierbar) auf neue Bans anderer Server und wendet sie lokal an
+- Ermöglicht echtes Multi-Server Ban-Sync ohne API-Latenz
+
+---
+
 ## Kompilieren & Bauen
 
 Das Projekt wird mit **Maven** gebaut (Java 21 erforderlich):
@@ -282,16 +398,25 @@ Die fertige `.jar`-Datei befindet sich anschließend unter `target/`.
 - Vollständig anpassbare Nachrichten mit Platzhaltern, Hex-Farben, mehrzeiligen Nachrichten
 - Tab-Completion filtert Gründe basierend auf Command-Typ (ban/tempban/mute)
 - Neuer Befehl `/banreasons` (list, reload)
+- **Spieler-Datenbank** (SQLite/MySQL): Profile, Sessions, IPs, Spielzeit
+- **Alt-Account Erkennung** via gemeinsamer IPs (`/playerinfo`)
+- **Lokale Ban-Datenbank** (SQLite): Ban-IDs im Format `ABS-YYYYMMDD-NNNN`
+- **Multi-Server Sync** via Local Ban Listener (nur MySQL)
+- **Neue Commands:** `/baninfo`, `/playerinfo`, `/playerlogin`, `/banlog`
 - Automatische Erstellung der Config-Dateien beim ersten Start
+- Automatische Config-Aktualisierung (fehlende Defaults werden hinzugefügt)
 - Fehlerhafte Config-Einträge verursachen keinen Plugin-Absturz
 - Paper API 1.21.11 Support
 - Java 21 Baseline
 - Maven Build System
 - Verbesserte Tempban-Logik (API-Timestamp-basierte Expiry-Berechnung)
 - Actionbar-Benachrichtigungen & Sounds bei Bans/Mutes
-- Standalone-Befehle `/ban`, `/tempban`, `/mute`
+- Standalone-Befehle `/ban`, `/tempban`, `/mute`, `/banreasons`, `/baninfo`, `/playerinfo`, `/playerlogin`, `/banlog`
 - Automatisches Unbannen bei API-Eintrag-Entfernung
 - Passby- & Blacklist-Support
+- HikariCP Connection Pool für MySQL
+- Broadcast-Nachrichten für Ban/Tempban/Mute
+- Kick-Nachrichten mit vollständigen Details (Ban-ID, Datum, Server, etc.)
 
 ### v1.1.6
 - Paper API 1.21.11 Support
