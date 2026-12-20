@@ -24,6 +24,8 @@ default-ban-duration: "30d"
 debug-mode: false
 passby-players: []
 blacklist-players: []
+# Whitelist: Spieler, die von Bans ausgeschlossen sind (auch wenn sie in der API stehen)
+whitelist-players: []
 
 # Datenbank Einstellungen (SQLite oder MySQL/MariaDB)
 database:

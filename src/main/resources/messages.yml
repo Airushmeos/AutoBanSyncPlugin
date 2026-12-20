@@ -48,6 +48,7 @@ messages:
 
   # Fehlermeldungen
   error-no-permission: "{prefix}&cDazu hast du keine Berechtigung."
+  error-player-whitelisted: "{prefix}&cSpieler &e{player} &cist auf der Whitelist und kann nicht gebannt/gemutet werden."
   error-player-not-found: "{prefix}&cSpieler &e{player} &cwurde nicht gefunden."
   error-invalid-duration: "{prefix}&cUngültige Dauer. Formate: 5m, 2h, 3d, 1w"
   error-invalid-reason: "{prefix}&cUngültiger Grund oder kein Grund angegeben. Nutze &e/banreasons list &cfür verfügbare Gründe oder gib einen eigenen Grund an."

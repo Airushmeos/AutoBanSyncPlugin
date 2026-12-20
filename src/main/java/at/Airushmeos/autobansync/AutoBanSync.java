@@ -1327,6 +1327,43 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
     private BukkitTask localBanListenerTask;
     private long lastLocalBanCheck = 0;
 
+    /**
+     * Prüft, ob ein Spieler auf der Whitelist (whitelist-players) steht.
+     * Abgleich erfolgt case-insensitiv über den Namen oder die UUID.
+     */
+    boolean isWhitelisted(String playerName, UUID playerUuid) {
+        List<String> whitelist = getConfig().getStringList("whitelist-players");
+        if (whitelist.isEmpty() || (playerName == null && playerUuid == null)) {
+            return false;
+        }
+        String lowerName = playerName != null ? playerName.toLowerCase(Locale.ROOT) : null;
+        String lowerUuid = playerUuid != null ? playerUuid.toString().toLowerCase(Locale.ROOT) : null;
+        for (String whitelisted : whitelist) {
+            if (whitelisted == null || whitelisted.isBlank()) {
+                continue;
+            }
+            String lowerWhitelisted = whitelisted.trim().toLowerCase(Locale.ROOT);
+            if ((lowerName != null && lowerName.equals(lowerWhitelisted))
+                    || (lowerUuid != null && lowerUuid.equals(lowerWhitelisted))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Überladung mit UUID als String (z. B. aus DB/API-Einträgen). */
+    boolean isWhitelisted(String playerName, String playerUuid) {
+        UUID uuid = null;
+        if (playerUuid != null && !playerUuid.isBlank()) {
+            try {
+                uuid = UUID.fromString(playerUuid.trim());
+            } catch (IllegalArgumentException ignored) {
+                // Ungültiges UUID-Format: nur Name wird verglichen
+            }
+        }
+        return isWhitelisted(playerName, uuid);
+    }
+
     @Override
     public void onEnable() {
         // Config aktualisieren (neue Defaults mit bestehender Config mergen)
@@ -1629,6 +1666,12 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             lastLocalBanCheck = System.currentTimeMillis();
 
             for (LocalBanDatabase.LocalBanEntry ban : newBans) {
+                // Whitelist-Check: Spieler auf der Whitelist dürfen nicht gebannt werden
+                if (isWhitelisted(ban.playerName(), ban.playerUuid())) {
+                    getLogger().info("Spieler " + ban.playerName() + " ist auf der Whitelist, Ban wird übersprungen.");
+                    continue;
+                }
+
                 // Prüfen ob Ban bereits in Bukkit BanList ist
                 BanList banList = Bukkit.getBanList(BanList.Type.NAME);
                 if (banList.isBanned(ban.playerName())) {
@@ -1678,6 +1721,12 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
     @EventHandler
     public void onPlayerJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
+
+        // Whitelist hat Vorrang vor der Blacklist: Whitelisted Spieler werden nicht gebannt
+        if (isWhitelisted(player.getName(), player.getUniqueId())) {
+            return;
+        }
+
         List<String> blacklist = getConfig().getStringList("blacklist-players");
 
         if (blacklist.contains(player.getName())) {
@@ -1713,6 +1762,14 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
     public void onPlayerPreLogin(AsyncPlayerPreLoginEvent event) {
         String playerName = event.getName();
         UUID playerUuid = event.getUniqueId();
+
+        // Whitelist-Check: Spieler auf der Whitelist dürfen nicht vom Ban-Sync daran gehindert werden, beizutreten
+        if (isWhitelisted(playerName, playerUuid)) {
+            // Spieler ist auf der Whitelist, erlauben dem Spieler das Beitreten
+            getLogger().info("Spieler " + playerName + " ist auf der Whitelist, Ban-Login-Sperre wird umgangen.");
+            event.setLoginResult(AsyncPlayerPreLoginEvent.Result.ALLOWED);
+            return;
+        }
 
         BanList banList = Bukkit.getBanList(BanList.Type.NAME);
         if (banList.isBanned(playerName)) {
@@ -1964,6 +2021,12 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                     continue;
                 }
 
+                // Whitelist-Check: Spieler auf der Whitelist dürfen nicht gebannt werden
+                if (plugin.isWhitelisted(name, uuid)) {
+                    plugin.getLogger().info("Spieler " + name + " ist auf der Whitelist, Ban wird übersprungen.");
+                    continue;
+                }
+
                 String reason = entry.reason() != null ? entry.reason() : "Kein Grund";
                 String fullReason = reasonPrefix + reason;
                 String apiEntryId = entry.entry_id() != null ? entry.entry_id() : "API-" + entry.timestamp();
@@ -2179,6 +2242,12 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             String nameToBan = target.getName() != null ? target.getName() : targetName;
             String uuidToBan = target.hasPlayedBefore() ? target.getUniqueId().toString() : "";
 
+            // Whitelist-Check: Spieler auf der Whitelist dürfen nicht gebannt werden
+            if (plugin.isWhitelisted(nameToBan, uuidToBan)) {
+                sendMessage(sender, "error-player-whitelisted", Map.of("player", nameToBan));
+                return true;
+            }
+
             // Parse reason (support @reason syntax) - REASON IS NOW REQUIRED
             String reasonInput = args.length > 1 ? String.join(" ", Arrays.copyOfRange(args, 1, args.length)) : "";
             if (reasonInput.isEmpty()) {
@@ -2291,6 +2360,12 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             String nameToTb = target.getName() != null ? target.getName() : tbTarget;
             String uuidToTb = target.hasPlayedBefore() ? target.getUniqueId().toString() : "";
 
+            // Whitelist-Check: Spieler auf der Whitelist dürfen nicht gebannt werden
+            if (plugin.isWhitelisted(nameToTb, uuidToTb)) {
+                sendMessage(sender, "error-player-whitelisted", Map.of("player", nameToTb));
+                return true;
+            }
+
             // Parse duration
             long durationSeconds = parseDuration(args[1]);
             if (durationSeconds <= 0) {
@@ -2377,6 +2452,12 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             OfflinePlayer target = Bukkit.getOfflinePlayer(muteTarget);
             String nameToMute = target.getName() != null ? target.getName() : muteTarget;
             String uuidToMute = target.hasPlayedBefore() ? target.getUniqueId().toString() : "";
+
+            // Whitelist-Check: Spieler auf der Whitelist dürfen nicht gebannt/gemutet werden
+            if (plugin.isWhitelisted(nameToMute, uuidToMute)) {
+                sendMessage(sender, "error-player-whitelisted", Map.of("player", nameToMute));
+                return true;
+            }
 
             // Parse reason (support @reason syntax)
             String reasonInput = args.length > 1 ? String.join(" ", Arrays.copyOfRange(args, 1, args.length)) : "";
