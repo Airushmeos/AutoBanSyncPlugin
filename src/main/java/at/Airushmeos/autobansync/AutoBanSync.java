@@ -1422,6 +1422,38 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         /**
          * Löscht alle Ban-Einträge aus der lokalen Datenbank (Banlog clearen)
          */
+        public List<LocalBanEntry> getBanLogEntries(int limit, int offset) {
+            String sql = "SELECT * FROM local_bans ORDER BY id DESC LIMIT ? OFFSET ?";
+            try {
+                return executeQuery(sql, stmt -> {
+                    stmt.setInt(1, limit);
+                    stmt.setInt(2, offset);
+                    ResultSet rs = stmt.executeQuery();
+                    List<LocalBanEntry> bans = new ArrayList<>();
+                    while (rs.next()) {
+                        bans.add(mapResultSet(rs));
+                    }
+                    return bans;
+                });
+            } catch (Exception e) {
+                plugin.getLogger().warning("Fehler beim Abrufen des Banlogs: " + e.getMessage());
+                return new ArrayList<>();
+            }
+        }
+
+        public int getBanLogCount() {
+            String sql = "SELECT COUNT(*) FROM local_bans";
+            try {
+                return executeQuery(sql, stmt -> {
+                    ResultSet rs = stmt.executeQuery();
+                    return rs.next() ? rs.getInt(1) : 0;
+                });
+            } catch (Exception e) {
+                plugin.getLogger().warning("Fehler beim Zaehlen des Banlogs: " + e.getMessage());
+                return -1;
+            }
+        }
+
         public boolean clearBanLog() {
             String sql = "DELETE FROM local_bans";
             try {
@@ -3529,11 +3561,23 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             }
 
             if (args.length == 0) {
-                sendMessage(sender, "usage-banlog");
+                showBanLog(sender, 1);
                 return true;
             }
 
             String subCommand = args[0].toLowerCase();
+
+            if (!subCommand.equals("clear")) {
+                int page;
+                try {
+                    page = Integer.parseInt(subCommand);
+                } catch (NumberFormatException e) {
+                    sendMessage(sender, "usage-banlog");
+                    return true;
+                }
+                showBanLog(sender, Math.max(1, page));
+                return true;
+            }
 
             if (subCommand.equals("clear")) {
                 // Bestätigung erforderlich
@@ -3553,6 +3597,50 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
             sendMessage(sender, "usage-banlog");
             return true;
+        }
+
+        /**
+         * Zeigt eine Seite des Banlogs an (neueste Eintraege zuerst)
+         */
+        private void showBanLog(CommandSender sender, int page) {
+            final int pageSize = 10;
+            int total = plugin.getLocalBanDatabase().getBanLogCount();
+            if (total < 0) {
+                sendMessage(sender, "banlog-error");
+                return;
+            }
+            if (total == 0) {
+                sendMessage(sender, "banlog-empty");
+                return;
+            }
+
+            int maxPage = (total + pageSize - 1) / pageSize;
+            if (page > maxPage) {
+                page = maxPage;
+            }
+
+            List<LocalBanDatabase.LocalBanEntry> entries = plugin.getLocalBanDatabase()
+                    .getBanLogEntries(pageSize, (page - 1) * pageSize);
+
+            DateTimeFormatter dateFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm");
+            sendMessage(sender, "banlog-header", Map.of(
+                    "page", String.valueOf(page),
+                    "pages", String.valueOf(maxPage),
+                    "total", String.valueOf(total)
+            ));
+            for (LocalBanDatabase.LocalBanEntry entry : entries) {
+                sendMessage(sender, "banlog-entry", Map.of(
+                        "id", entry.banId(),
+                        "player", entry.playerName() == null ? "-" : entry.playerName(),
+                        "type", entry.banType() == null ? "-" : entry.banType(),
+                        "reason", entry.reason() == null ? "-" : entry.reason(),
+                        "staff", entry.staffName() == null ? "-" : entry.staffName(),
+                        "date", entry.createdAt() == null ? "-" : entry.createdAt().toLocalDateTime().format(dateFormatter)
+                ));
+            }
+            if (page < maxPage) {
+                sendMessage(sender, "banlog-page-hint", Map.of("page", String.valueOf(page + 1)));
+            }
         }
 
         /**

@@ -89,10 +89,15 @@ messages:
   error-invalid-number: "{prefix}&cUngültige Zahl: &e{input}"
 
   # Banlog Command
-  usage-banlog: "{prefix}&cVerwendung: &e/banlog <clear>"
+  usage-banlog: "{prefix}&cVerwendung: &e/banlog [Seite|clear]"
   banlog-clear-confirm: "{prefix}&cBist du sicher? Führe &e/banlog clear confirm &caus, um den Banlog zu leeren."
   banlog-cleared: "{prefix}&aBanlog erfolgreich geleert."
   banlog-clear-error: "{prefix}&cFehler beim Leeren des Banlogs."
+  banlog-header: "{prefix}&6--- Banlog (Seite {page}/{pages}, {total} Eintr\u00e4ge) ---"
+  banlog-entry: "{prefix}&7{id} &8| &f{player} &8| &f{type} &8| &f{reason} &8| &f{staff} &8| &f{date}"
+  banlog-empty: "{prefix}&7Der Banlog ist leer."
+  banlog-page-hint: "{prefix}&7N\u00e4chste Seite: &e/banlog {page}"
+  banlog-error: "{prefix}&cFehler beim Laden des Banlogs."
 
   # Unban Command
   usage-unban: "{prefix}&cVerwendung: &e/unban <Spieler|Ban-ID>"
