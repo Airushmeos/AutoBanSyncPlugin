@@ -1464,6 +1464,9 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                     plugin.getLogger().warning("Fehler beim Schließen der Datenbank: " + e.getMessage());
                 }
             }
+            if (dataSource != null) {
+                dataSource.close();
+            }
         }
 
         /**
@@ -1805,6 +1808,29 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         } catch (Exception e) {
             getLogger().warning("Fehler beim Bereinigen der stuck-online Spieler: " + e.getMessage());
         }
+    }
+
+    /**
+     * Initialisiert Ban- und Spieler-Datenbank neu (z. B. nach Wechsel von MySQL zu SQLite).
+     */
+    public void reloadDatabases() {
+        if (localBanListenerTask != null) {
+            localBanListenerTask.cancel();
+            localBanListenerTask = null;
+        }
+        if (localBanDatabase != null) {
+            localBanDatabase.close();
+            localBanDatabase = null;
+        }
+        if (playerDatabase != null) {
+            playerDatabase.close();
+            playerDatabase = null;
+        }
+        lastLocalBanId = 0;
+        this.localBanDatabase = new LocalBanDatabase(this);
+        this.playerDatabase = new PlayerDatabase(this);
+        startLocalBanListener();
+        getLogger().info("Datenbanken neu initialisiert (" + getConfig().getString("database.type", "sqlite") + ").");
     }
 
     public void restartSyncTask() {
@@ -2459,8 +2485,9 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
                 case "reload":
                     plugin.reloadConfig();
+                    plugin.reloadDatabases();
                     plugin.restartSyncTask();
-                    sender.sendMessage(Component.text("§aAutoBanSync Konfiguration neu geladen!"));
+                    sender.sendMessage(Component.text("§aAutoBanSync Konfiguration und Datenbanken neu geladen!"));
                     break;
 
                 case "ban":
@@ -2849,6 +2876,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                     try {
                         plugin.getReasonConfigManager().reload();
                         plugin.reloadConfig();
+                        plugin.reloadDatabases();
                         plugin.restartSyncTask();
                         sendMessage(sender, "banreasons-reload-success");
                     } catch (Exception e) {
