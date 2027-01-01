@@ -344,6 +344,11 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             initializeDatabase();
         }
 
+        /** Aktuell genutzter Datenbanktyp (mysql oder sqlite nach Fallback). */
+        public String getDatabaseType() {
+            return dbType;
+        }
+
         private void initializeDatabase() {
             boolean mysqlSuccess = false;
             if ("mysql".equalsIgnoreCase(dbType)) {
@@ -1046,6 +1051,11 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         public LocalBanDatabase(AutoBanSync plugin) {
             this.plugin = plugin;
             initializeDatabase();
+        }
+
+        /** Aktuell genutzter Datenbanktyp (mysql oder sqlite nach Fallback). */
+        public String getDatabaseType() {
+            return dbType;
         }
 
         private boolean isMySQL() {
@@ -1888,7 +1898,8 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         this.localBanDatabase = new LocalBanDatabase(this);
         this.playerDatabase = new PlayerDatabase(this);
         startLocalBanListener();
-        getLogger().info("Datenbanken neu initialisiert (" + getConfig().getString("database.type", "sqlite") + ").");
+        getLogger().info("Datenbanken neu initialisiert (Ban: " + localBanDatabase.getDatabaseType() +
+                ", Spieler: " + playerDatabase.getDatabaseType() + ").");
     }
 
     public void restartSyncTask() {
