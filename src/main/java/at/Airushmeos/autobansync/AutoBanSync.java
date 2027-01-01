@@ -10,6 +10,7 @@ import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -22,6 +23,8 @@ import org.jetbrains.annotations.NotNull;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -1839,6 +1842,19 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
     /**
      * Initialisiert Ban- und Spieler-Datenbank neu (z. B. nach Wechsel von MySQL zu SQLite).
      */
+    /** Prüft config.yml auf gültiges YAML. Gibt eine Fehlermeldung zurück, oder null wenn gültig. */
+    public String getConfigFileError() {
+        File file = new File(getDataFolder(), "config.yml");
+        if (!file.exists()) return null;
+        try {
+            String content = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+            new YamlConfiguration().loadFromString(content);
+            return null;
+        } catch (Exception e) {
+            return e.getMessage();
+        }
+    }
+
     public void reloadDatabases() {
         if (localBanListenerTask != null) {
             localBanListenerTask.cancel();
@@ -2510,6 +2526,13 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                     break;
 
                 case "reload":
+                    String configError = plugin.getConfigFileError();
+                    if (configError != null) {
+                        sender.sendMessage(Component.text("§cconfig.yml ist ungültig und wurde nicht neu geladen."));
+                        sender.sendMessage(Component.text("§7Werte mit Sonderzeichen wie @ müssen in \"\" stehen, z.B. password: \"...\""));
+                        sender.sendMessage(Component.text("§7Fehler: §f" + configError));
+                        break;
+                    }
                     plugin.reloadConfig();
                     plugin.reloadDatabases();
                     plugin.restartSyncTask();
@@ -2900,6 +2923,10 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
                 case "reload":
                     try {
+                        String configError = plugin.getConfigFileError();
+                        if (configError != null) {
+                            throw new IllegalStateException("config.yml ist ungültig (Sonderzeichen wie @ in \"\" setzen): " + configError);
+                        }
                         plugin.getReasonConfigManager().reload();
                         plugin.reloadConfig();
                         plugin.reloadDatabases();
