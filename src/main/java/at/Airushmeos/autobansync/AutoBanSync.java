@@ -1419,6 +1419,27 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         }
 
         /**
+         * Löscht alle Ban-Einträge für einen Spieler (Name oder UUID)
+         */
+        public boolean deleteAllBansForPlayer(String playerName, String playerUuid) {
+            String sql = "DELETE FROM local_bans WHERE player_name = ? OR player_uuid = ?";
+            try {
+                int deleted = executeUpdate(sql, stmt -> {
+                    stmt.setString(1, playerName);
+                    stmt.setString(2, playerUuid);
+                });
+                if (deleted > 0) {
+                    plugin.getLogger().info("Ban-Einträge für Spieler gelöscht: " + playerName + " (" + deleted + ")");
+                    return true;
+                }
+                return false;
+            } catch (Exception e) {
+                plugin.getLogger().log(Level.WARNING, "Fehler beim Löschen der Ban-Einträge für: " + playerName, e);
+                return false;
+            }
+        }
+
+        /**
          * Löscht den neuesten Ban-Eintrag für einen Spieler
          */
         public boolean deleteLatestBanForPlayer(String playerName, String playerUuid) {
@@ -1586,7 +1607,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             getCommand("autobansync").setTabCompleter(cmdHandler);
         }
         // Standalone commands registrieren
-        for (String cmdName : List.of("ban", "tempban", "mute", "banreasons", "baninfo", "playerinfo", "playerlogin")) {
+        for (String cmdName : List.of("ban", "tempban", "mute", "unban", "banreasons", "baninfo", "playerinfo", "playerlogin")) {
             if (getCommand(cmdName) != null) {
                 getCommand(cmdName).setExecutor(cmdHandler);
                 getCommand(cmdName).setTabCompleter(cmdHandler);
@@ -3525,7 +3546,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             if (banId != null) {
                 deletedFromDb = plugin.getLocalBanDatabase().deleteBan(banId);
             } else {
-                deletedFromDb = plugin.getLocalBanDatabase().deleteLatestBanForPlayer(playerName, playerUuid);
+                deletedFromDb = plugin.getLocalBanDatabase().deleteAllBansForPlayer(playerName, playerUuid);
             }
 
             // Nachricht an Sender

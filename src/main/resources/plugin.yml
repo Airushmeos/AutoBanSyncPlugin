@@ -19,6 +19,10 @@ commands:
     description: Spieler temporär bannen und an API syncen
     permission: autobansync.ban
     usage: /tempban <Spieler> <Dauer> [@Grund|Grund]
+  unban:
+    description: Entbannt einen Spieler und löscht die Ban-Einträge aus der Datenbank
+    permission: autobansync.ban
+    usage: /unban <Spieler|Ban-ID>
   mute:
     description: Spieler muten und an API syncen
     permission: autobansync.mute
