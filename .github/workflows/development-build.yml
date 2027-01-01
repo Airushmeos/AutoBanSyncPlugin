@@ -33,4 +33,4 @@ jobs:
           name: minecraft-plugin-development
           path: target/*.jar
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 1
