@@ -1015,12 +1015,15 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
     }
 
     /**
-     * Lokale SQLite-Datenbank für Ban-IDs und Metadaten
-     * Speichert lokale Bans mit eindeutigen IDs für den Ban-Screen
+     * Ban-Datenbank für Ban-IDs und Metadaten.
+     * Bei database.type=mysql wird die geteilte MySQL-Datenbank genutzt, damit
+     * Bans auf allen Servern übernommen werden können; sonst lokale SQLite-Datei.
      */
     public static class LocalBanDatabase {
         private final AutoBanSync plugin;
-        private Connection connection;
+        private Connection connection; // Nur SQLite
+        private HikariDataSource dataSource; // Nur MySQL
+        private String dbType = "sqlite";
         private final AtomicInteger banCounter = new AtomicInteger(0);
         private final DateTimeFormatter idFormatter = DateTimeFormatter.ofPattern("yyyyMMdd");
 
@@ -1029,72 +1032,204 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             initializeDatabase();
         }
 
+        private boolean isMySQL() {
+            return "mysql".equalsIgnoreCase(dbType) && dataSource != null;
+        }
+
         private void initializeDatabase() {
-            try {
-                File dbFile = new File(plugin.getDataFolder(), "bans.db");
-                String url = "jdbc:sqlite:" + dbFile.getAbsolutePath();
-                connection = DriverManager.getConnection(url);
-
-                // Tabelle erstellen
-                String createTableSQL = """
-                    CREATE TABLE IF NOT EXISTS local_bans (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        ban_id TEXT UNIQUE NOT NULL,
-                        player_name TEXT NOT NULL,
-                        player_uuid TEXT,
-                        ban_type TEXT NOT NULL,
-                        reason TEXT NOT NULL,
-                        staff_name TEXT NOT NULL,
-                        server_name TEXT NOT NULL,
-                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                        expires_at TIMESTAMP,
-                        api_synced BOOLEAN DEFAULT FALSE,
-                        api_entry_id TEXT
-                    )
-                    """;
-                try (Statement stmt = connection.createStatement()) {
-                    stmt.execute(createTableSQL);
+            boolean mysqlSuccess = false;
+            if ("mysql".equalsIgnoreCase(plugin.getConfig().getString("database.type", "sqlite"))) {
+                try {
+                    initializeMySQL();
+                    mysqlSuccess = true;
+                } catch (Exception e) {
+                    plugin.getLogger().warning("MySQL-Verbindung für Ban-Datenbank fehlgeschlagen, Fallback auf lokale SQLite: " + e.getMessage());
                 }
-
-                // Index für schnelle Lookups
-                try (Statement stmt = connection.createStatement()) {
-                    stmt.execute("CREATE INDEX IF NOT EXISTS idx_ban_id ON local_bans(ban_id)");
-                    stmt.execute("CREATE INDEX IF NOT EXISTS idx_player_name ON local_bans(player_name)");
-                    stmt.execute("CREATE INDEX IF NOT EXISTS idx_player_uuid ON local_bans(player_uuid)");
-                }
-
-                // Counter initialisieren (höchste ID des heutigen Tages finden)
-                loadCounter();
-
-                plugin.getLogger().info("Lokale Ban-Datenbank initialisiert: " + dbFile.getAbsolutePath());
-            } catch (SQLException e) {
-                plugin.getLogger().log(Level.SEVERE, "Fehler beim Initialisieren der lokalen Ban-Datenbank", e);
             }
+
+            if (!mysqlSuccess) {
+                dbType = "sqlite";
+                try {
+                    initializeSQLite();
+                } catch (Exception e) {
+                    plugin.getLogger().log(Level.SEVERE, "Fehler beim Initialisieren der lokalen Ban-Datenbank", e);
+                    return;
+                }
+            }
+
+            try {
+                createTables();
+            } catch (Exception e) {
+                plugin.getLogger().log(Level.SEVERE, "Fehler beim Erstellen der Ban-Tabellen", e);
+                return;
+            }
+
+            // Counter initialisieren (höchste ID des heutigen Tages finden)
+            loadCounter();
+
+            plugin.getLogger().info("Ban-Datenbank initialisiert (" + dbType + ")");
+        }
+
+        private void initializeSQLite() throws Exception {
+            File dbFile = new File(plugin.getDataFolder(), "bans.db");
+            connection = DriverManager.getConnection("jdbc:sqlite:" + dbFile.getAbsolutePath());
+        }
+
+        private void initializeMySQL() throws Exception {
+            String host = plugin.getConfig().getString("database.mysql.host", "localhost");
+            int port = plugin.getConfig().getInt("database.mysql.port", 3306);
+            String database = plugin.getConfig().getString("database.mysql.database", "autobansync");
+            String username = plugin.getConfig().getString("database.mysql.username", "root");
+            String password = plugin.getConfig().getString("database.mysql.password", "");
+            String parameters = plugin.getConfig().getString("database.mysql.parameters", "useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC");
+
+            String url = String.format("jdbc:mysql://%s:%d/%s?%s", host, port, database, parameters);
+
+            HikariConfig config = new HikariConfig();
+            config.setJdbcUrl(url);
+            config.setUsername(username);
+            config.setPassword(password);
+            config.setMaximumPoolSize(plugin.getConfig().getInt("database.mysql.pool.max-size", 10));
+            config.setMinimumIdle(plugin.getConfig().getInt("database.mysql.pool.min-idle", 2));
+            config.setConnectionTimeout(plugin.getConfig().getLong("database.mysql.pool.connection-timeout", 30000));
+            config.setIdleTimeout(plugin.getConfig().getLong("database.mysql.pool.idle-timeout", 600000));
+            config.setMaxLifetime(plugin.getConfig().getLong("database.mysql.pool.max-lifetime", 1800000));
+            config.setPoolName("AutoBanSync-BanDB");
+
+            dataSource = new HikariDataSource(config);
+            dataSource.getConnection().close(); // Verbindung testen
+            dbType = "mysql";
+        }
+
+        private void createTables() throws Exception {
+            boolean mysql = isMySQL();
+            String autoInc = mysql ? "AUTO_INCREMENT" : "AUTOINCREMENT";
+            String bigInt = mysql ? "BIGINT" : "INTEGER";
+            String varchar64 = mysql ? "VARCHAR(64)" : "TEXT";
+            String varchar128 = mysql ? "VARCHAR(128)" : "TEXT";
+            String varchar255 = mysql ? "VARCHAR(255)" : "TEXT";
+            String timestamp = mysql ? "TIMESTAMP" : "DATETIME";
+            String booleanType = mysql ? "BOOLEAN" : "INTEGER";
+
+            String createTableSQL = String.format("""
+                CREATE TABLE IF NOT EXISTS local_bans (
+                    id %s PRIMARY KEY %s,
+                    ban_id %s UNIQUE NOT NULL,
+                    player_name %s NOT NULL,
+                    player_uuid %s,
+                    ban_type %s NOT NULL,
+                    reason %s NOT NULL,
+                    staff_name %s NOT NULL,
+                    server_name %s NOT NULL,
+                    created_at %s DEFAULT CURRENT_TIMESTAMP,
+                    expires_at %s,
+                    api_synced %s DEFAULT FALSE,
+                    api_entry_id %s
+                )
+                """, bigInt, autoInc, varchar64, varchar64, varchar128, varchar64, varchar255, varchar64, varchar64,
+                    timestamp, timestamp, booleanType, varchar128);
+            executeUpdate(createTableSQL, stmt -> {});
+
+            executeUpdate("CREATE INDEX IF NOT EXISTS idx_ban_id ON local_bans(ban_id)", stmt -> {});
+            executeUpdate("CREATE INDEX IF NOT EXISTS idx_player_name ON local_bans(player_name)", stmt -> {});
+            executeUpdate("CREATE INDEX IF NOT EXISTS idx_player_uuid ON local_bans(player_uuid)", stmt -> {});
+            executeUpdate("CREATE INDEX IF NOT EXISTS idx_created_at ON local_bans(created_at)", stmt -> {});
+        }
+
+        /** Synchronisierte Query-Ausführung (SQLite-Connection ist nicht threadsicher). */
+        private <T> T executeQuery(String sql, SQLExceptionFunction<PreparedStatement, T> mapper) {
+            try {
+                if (isMySQL()) {
+                    try (Connection conn = dataSource.getConnection();
+                         PreparedStatement stmt = conn.prepareStatement(sql)) {
+                        return mapper.apply(stmt);
+                    }
+                } else {
+                    synchronized (this) {
+                        try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+                            return mapper.apply(stmt);
+                        }
+                    }
+                }
+            } catch (SQLException e) {
+                plugin.getLogger().warning("SQL Fehler in executeQuery: " + e.getMessage());
+                throw new RuntimeException(e);
+            }
+        }
+
+        /** Synchronisierte Update-Ausführung (SQLite-Connection ist nicht threadsicher). */
+        private int executeUpdate(String sql, SQLExceptionConsumer<PreparedStatement> binder) {
+            try {
+                if (isMySQL()) {
+                    try (Connection conn = dataSource.getConnection();
+                         PreparedStatement stmt = conn.prepareStatement(sql)) {
+                        binder.accept(stmt);
+                        return stmt.executeUpdate();
+                    }
+                } else {
+                    synchronized (this) {
+                        try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+                            binder.accept(stmt);
+                            return stmt.executeUpdate();
+                        }
+                    }
+                }
+            } catch (SQLException e) {
+                plugin.getLogger().warning("SQL Fehler in executeUpdate: " + e.getMessage());
+                throw new RuntimeException(e);
+            }
+        }
+
+        @FunctionalInterface
+        private interface SQLExceptionConsumer<T> {
+            void accept(T t) throws SQLException;
+        }
+
+        @FunctionalInterface
+        private interface SQLExceptionFunction<T, R> {
+            R apply(T t) throws SQLException;
         }
 
         private void loadCounter() {
             try {
                 String today = LocalDateTime.now().format(idFormatter);
-                String sql = "SELECT MAX(CAST(SUBSTR(ban_id, INSTR(ban_id, '-') + 1) AS INTEGER)) FROM local_bans WHERE ban_id LIKE ?";
-                try (PreparedStatement stmt = connection.prepareStatement(sql)) {
-                    stmt.setString(1, "ABS-" + today + "-%");
-                    ResultSet rs = stmt.executeQuery();
-                    if (rs.next()) {
-                        int maxId = rs.getInt(1);
-                        banCounter.set(maxId);
-                    }
-                }
-            } catch (SQLException e) {
+                int maxId = executeQuery(
+                        "SELECT MAX(CAST(SUBSTR(ban_id, INSTR(ban_id, '-') + 1) AS INTEGER)) FROM local_bans WHERE ban_id LIKE ?",
+                        stmt -> {
+                            stmt.setString(1, "ABS-" + today + "-%");
+                            ResultSet rs = stmt.executeQuery();
+                            return rs.next() ? rs.getInt(1) : 0;
+                        });
+                banCounter.set(maxId);
+            } catch (Exception e) {
                 plugin.getLogger().warning("Konnte Ban-Counter nicht laden: " + e.getMessage());
             }
         }
 
         /**
          * Generiert eine neue eindeutige Ban-ID im Format: ABS-YYYYMMDD-NNNN
+         * Bei MySQL wird der Zähler serverseitig aus der geteilten DB gelesen,
+         * damit mehrere Server keine doppelten IDs erzeugen.
          */
         public synchronized String generateBanId() {
             String today = LocalDateTime.now().format(idFormatter);
             int next = banCounter.incrementAndGet();
+            if (isMySQL()) {
+                try {
+                    int maxId = executeQuery(
+                            "SELECT MAX(CAST(SUBSTR(ban_id, INSTR(ban_id, '-') + 1) AS INTEGER)) FROM local_bans WHERE ban_id LIKE ?",
+                            stmt -> {
+                                stmt.setString(1, "ABS-" + today + "-%");
+                                ResultSet rs = stmt.executeQuery();
+                                return rs.next() ? rs.getInt(1) : 0;
+                            });
+                    if (maxId >= next) {
+                        next = banCounter.updateAndGet(v -> Math.max(v, maxId) + 1);
+                    }
+                } catch (Exception e) {
+                    plugin.getLogger().warning("Konnte Ban-Counter nicht synchronisieren: " + e.getMessage());
+                }
+            }
             return String.format("ABS-%s-%04d", today, next);
         }
 
@@ -1107,37 +1242,38 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                 INSERT INTO local_bans (ban_id, player_name, player_uuid, ban_type, reason, staff_name, server_name, expires_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """;
-            try (PreparedStatement stmt = connection.prepareStatement(sql)) {
-                stmt.setString(1, banId);
-                stmt.setString(2, playerName);
-                stmt.setString(3, playerUuid);
-                stmt.setString(4, banType);
-                stmt.setString(5, reason);
-                stmt.setString(6, staffName);
-                stmt.setString(7, serverName);
-                if (expiresAt != null) {
-                    stmt.setTimestamp(8, new Timestamp(expiresAt.getTime()));
-                } else {
-                    stmt.setNull(8, Types.TIMESTAMP);
-                }
-                stmt.executeUpdate();
+            try {
+                executeUpdate(sql, stmt -> {
+                    stmt.setString(1, banId);
+                    stmt.setString(2, playerName);
+                    stmt.setString(3, playerUuid);
+                    stmt.setString(4, banType);
+                    stmt.setString(5, reason);
+                    stmt.setString(6, staffName);
+                    stmt.setString(7, serverName);
+                    if (expiresAt != null) {
+                        stmt.setTimestamp(8, new Timestamp(expiresAt.getTime()));
+                    } else {
+                        stmt.setNull(8, Types.TIMESTAMP);
+                    }
+                });
                 return true;
-            } catch (SQLException e) {
+            } catch (Exception e) {
                 plugin.getLogger().log(Level.WARNING, "Fehler beim Speichern des lokalen Bans: " + banId, e);
                 return false;
             }
         }
-
         /**
          * Aktualisiert die API-Sync-Informationen für einen lokalen Ban
          */
         public void markApiSynced(String banId, String apiEntryId) {
             String sql = "UPDATE local_bans SET api_synced = TRUE, api_entry_id = ? WHERE ban_id = ?";
-            try (PreparedStatement stmt = connection.prepareStatement(sql)) {
-                stmt.setString(1, apiEntryId);
-                stmt.setString(2, banId);
-                stmt.executeUpdate();
-            } catch (SQLException e) {
+            try {
+                executeUpdate(sql, stmt -> {
+                    stmt.setString(1, apiEntryId);
+                    stmt.setString(2, banId);
+                });
+            } catch (Exception e) {
                 plugin.getLogger().warning("Fehler beim Aktualisieren des API-Sync-Status: " + e.getMessage());
             }
         }
@@ -1147,16 +1283,19 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
          */
         public Optional<LocalBanEntry> getBanById(String banId) {
             String sql = "SELECT * FROM local_bans WHERE ban_id = ?";
-            try (PreparedStatement stmt = connection.prepareStatement(sql)) {
-                stmt.setString(1, banId);
-                ResultSet rs = stmt.executeQuery();
-                if (rs.next()) {
-                    return Optional.of(mapResultSet(rs));
-                }
-            } catch (SQLException e) {
+            try {
+                return executeQuery(sql, stmt -> {
+                    stmt.setString(1, banId);
+                    ResultSet rs = stmt.executeQuery();
+                    if (rs.next()) {
+                        return Optional.of(mapResultSet(rs));
+                    }
+                    return Optional.empty();
+                });
+            } catch (Exception e) {
                 plugin.getLogger().warning("Fehler beim Abrufen des Bans: " + e.getMessage());
+                return Optional.empty();
             }
-            return Optional.empty();
         }
 
         /**
@@ -1164,51 +1303,86 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
          */
         public Optional<LocalBanEntry> getLatestBanForPlayer(String playerName, String playerUuid) {
             String sql = "SELECT * FROM local_bans WHERE player_name = ? OR player_uuid = ? ORDER BY created_at DESC LIMIT 1";
-            try (PreparedStatement stmt = connection.prepareStatement(sql)) {
-                stmt.setString(1, playerName);
-                stmt.setString(2, playerUuid);
-                ResultSet rs = stmt.executeQuery();
-                if (rs.next()) {
-                    return Optional.of(mapResultSet(rs));
-                }
-            } catch (SQLException e) {
+            try {
+                return executeQuery(sql, stmt -> {
+                    stmt.setString(1, playerName);
+                    stmt.setString(2, playerUuid);
+                    ResultSet rs = stmt.executeQuery();
+                    if (rs.next()) {
+                        return Optional.of(mapResultSet(rs));
+                    }
+                    return Optional.empty();
+                });
+            } catch (Exception e) {
                 plugin.getLogger().warning("Fehler beim Abrufen des neuesten Bans: " + e.getMessage());
+                return Optional.empty();
             }
-            return Optional.empty();
+        }
+
+        /**
+         * Holt den neuesten aktiven Ban/Tempban für einen Spieler (Mutes ausgeschlossen)
+         */
+        public Optional<LocalBanEntry> getLatestActiveBanForPlayer(String playerName, String playerUuid) {
+            String sql = "SELECT * FROM local_bans WHERE (player_name = ? OR player_uuid = ?) " +
+                    "AND ban_type IN ('ban', 'tempban') " +
+                    "AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP) " +
+                    "ORDER BY created_at DESC LIMIT 1";
+            try {
+                return executeQuery(sql, stmt -> {
+                    stmt.setString(1, playerName);
+                    stmt.setString(2, playerUuid);
+                    ResultSet rs = stmt.executeQuery();
+                    if (rs.next()) {
+                        return Optional.of(mapResultSet(rs));
+                    }
+                    return Optional.empty();
+                });
+            } catch (Exception e) {
+                plugin.getLogger().warning("Fehler beim Abrufen des neuesten Bans: " + e.getMessage());
+                return Optional.empty();
+            }
         }
 
         /**
          * Prüft ob ein Spieler aktuell gebannt ist (lokal)
          */
         public boolean isPlayerBanned(String playerName, String playerUuid) {
-            String sql = "SELECT 1 FROM local_bans WHERE (player_name = ? OR player_uuid = ?) AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP) LIMIT 1";
-            try (PreparedStatement stmt = connection.prepareStatement(sql)) {
-                stmt.setString(1, playerName);
-                stmt.setString(2, playerUuid);
-                ResultSet rs = stmt.executeQuery();
-                return rs.next();
-            } catch (SQLException e) {
+            String sql = "SELECT 1 FROM local_bans WHERE (player_name = ? OR player_uuid = ?) " +
+                    "AND ban_type IN ('ban', 'tempban') " +
+                    "AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP) LIMIT 1";
+            try {
+                return executeQuery(sql, stmt -> {
+                    stmt.setString(1, playerName);
+                    stmt.setString(2, playerUuid);
+                    ResultSet rs = stmt.executeQuery();
+                    return rs.next();
+                });
+            } catch (Exception e) {
                 plugin.getLogger().warning("Fehler beim Prüfen des Ban-Status: " + e.getMessage());
+                return false;
             }
-            return false;
         }
 
         /**
-         * Holt alle Bans, die nach einem bestimmten Timestamp erstellt wurden
+         * Holt alle Bans mit einer ID größer als die angegebene ID.
+         * Die ID ist monoton steigend und damit unabhängig von Uhrzeit/Zeitzone.
          */
-        public List<LocalBanEntry> getBansSince(long sinceTimestamp) {
-            List<LocalBanEntry> bans = new ArrayList<>();
-            String sql = "SELECT * FROM local_bans WHERE created_at > ? ORDER BY created_at ASC";
-            try (PreparedStatement stmt = connection.prepareStatement(sql)) {
-                stmt.setTimestamp(1, new Timestamp(sinceTimestamp));
-                ResultSet rs = stmt.executeQuery();
-                while (rs.next()) {
-                    bans.add(mapResultSet(rs));
-                }
-            } catch (SQLException e) {
+        public List<LocalBanEntry> getBansAfterId(int lastId) {
+            String sql = "SELECT * FROM local_bans WHERE id > ? ORDER BY id ASC";
+            try {
+                return executeQuery(sql, stmt -> {
+                    stmt.setInt(1, lastId);
+                    ResultSet rs = stmt.executeQuery();
+                    List<LocalBanEntry> bans = new ArrayList<>();
+                    while (rs.next()) {
+                        bans.add(mapResultSet(rs));
+                    }
+                    return bans;
+                });
+            } catch (Exception e) {
                 plugin.getLogger().warning("Fehler beim Abrufen neuer Bans: " + e.getMessage());
+                return new ArrayList<>();
             }
-            return bans;
         }
 
         /**
@@ -1216,11 +1390,11 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
          */
         public boolean clearBanLog() {
             String sql = "DELETE FROM local_bans";
-            try (PreparedStatement stmt = connection.prepareStatement(sql)) {
-                int deleted = stmt.executeUpdate();
+            try {
+                int deleted = executeUpdate(sql, stmt -> {});
                 plugin.getLogger().info("Banlog geleert: " + deleted + " Einträge entfernt.");
                 return true;
-            } catch (SQLException e) {
+            } catch (Exception e) {
                 plugin.getLogger().log(Level.SEVERE, "Fehler beim Leeren des Banlogs", e);
                 return false;
             }
@@ -1231,15 +1405,14 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
          */
         public boolean deleteBan(String banId) {
             String sql = "DELETE FROM local_bans WHERE ban_id = ?";
-            try (PreparedStatement stmt = connection.prepareStatement(sql)) {
-                stmt.setString(1, banId);
-                int deleted = stmt.executeUpdate();
+            try {
+                int deleted = executeUpdate(sql, stmt -> stmt.setString(1, banId));
                 if (deleted > 0) {
                     plugin.getLogger().info("Ban-Eintrag gelöscht: " + banId);
                     return true;
                 }
                 return false;
-            } catch (SQLException e) {
+            } catch (Exception e) {
                 plugin.getLogger().log(Level.WARNING, "Fehler beim Löschen des Ban-Eintrags: " + banId, e);
                 return false;
             }
@@ -1250,16 +1423,17 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
          */
         public boolean deleteLatestBanForPlayer(String playerName, String playerUuid) {
             String sql = "DELETE FROM local_bans WHERE id = (SELECT id FROM local_bans WHERE player_name = ? OR player_uuid = ? ORDER BY created_at DESC LIMIT 1)";
-            try (PreparedStatement stmt = connection.prepareStatement(sql)) {
-                stmt.setString(1, playerName);
-                stmt.setString(2, playerUuid);
-                int deleted = stmt.executeUpdate();
+            try {
+                int deleted = executeUpdate(sql, stmt -> {
+                    stmt.setString(1, playerName);
+                    stmt.setString(2, playerUuid);
+                });
                 if (deleted > 0) {
                     plugin.getLogger().info("Neuester Ban-Eintrag für Spieler gelöscht: " + playerName);
                     return true;
                 }
                 return false;
-            } catch (SQLException e) {
+            } catch (Exception e) {
                 plugin.getLogger().log(Level.WARNING, "Fehler beim Löschen des neuesten Ban-Eintrags für: " + playerName, e);
                 return false;
             }
@@ -1325,7 +1499,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
     private LocalBanDatabase localBanDatabase;
     private PlayerDatabase playerDatabase;
     private BukkitTask localBanListenerTask;
-    private long lastLocalBanCheck = 0;
+    private int lastLocalBanId = 0;
 
     /**
      * Prüft, ob ein Spieler auf der Whitelist (whitelist-players) steht.
@@ -1657,46 +1831,63 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
      */
     private void checkAndApplyNewLocalBans() {
         try {
-            // Hole alle Bans aus der lokalen DB, die nach dem letzten Check erstellt wurden
-            List<LocalBanDatabase.LocalBanEntry> newBans = localBanDatabase.getBansSince(lastLocalBanCheck);
+            // Hole alle Bans aus der Datenbank, die nach dem letzten Check gespeichert wurden
+            List<LocalBanDatabase.LocalBanEntry> newBans = localBanDatabase.getBansAfterId(lastLocalBanId);
             if (newBans.isEmpty()) {
                 return;
             }
 
-            lastLocalBanCheck = System.currentTimeMillis();
-
+            int newestId = lastLocalBanId;
             for (LocalBanDatabase.LocalBanEntry ban : newBans) {
-                // Whitelist-Check: Spieler auf der Whitelist dürfen nicht gebannt werden
-                if (isWhitelisted(ban.playerName(), ban.playerUuid())) {
-                    getLogger().info("Spieler " + ban.playerName() + " ist auf der Whitelist, Ban wird übersprungen.");
-                    continue;
-                }
-
-                // Prüfen ob Ban bereits in Bukkit BanList ist
-                BanList banList = Bukkit.getBanList(BanList.Type.NAME);
-                if (banList.isBanned(ban.playerName())) {
-                    continue; // Bereits gebannt
-                }
-
-                // Ban lokal anwenden
-                Date expiry = ban.isPermanent() ? null : ban.expiresAt();
-                banList.addBan(ban.playerName(), ban.reason(), expiry, ban.staffName());
-
-                // Falls Spieler online, kicken
-                Player target = Bukkit.getPlayer(ban.playerName());
-                if (target != null) {
-                    String duration = ban.isPermanent() ? "Permanent" : formatDurationStatic(
-                            (ban.expiresAt().getTime() - ban.createdAt().getTime()) / 1000
-                    );
-                    String kickMsgKey = ban.isPermanent() ? "kick-ban" : "kick-tempban";
-                    String kickMsg = getReasonConfigManager().formatMessage(
-                            getReasonConfigManager().getMessage(kickMsgKey),
-                            getReasonConfigManager().createPlaceholders(ban.playerName(), ban.reason(), duration, ban.staffName(),
-                                    getConfig().getString("server-name", "In-Game"), ban.banId(), ban.banType())
-                    );
-                    target.kick(Component.text(kickMsg));
-                }
+                newestId = Math.max(newestId, ban.id());
             }
+            lastLocalBanId = newestId;
+
+            // BanList und Kick nur im Main-Thread ändern
+            Bukkit.getScheduler().runTask(this, () -> {
+                for (LocalBanDatabase.LocalBanEntry ban : newBans) {
+                    // Mutes gehören nicht in die BanList
+                    if ("mute".equalsIgnoreCase(ban.banType())) {
+                        continue;
+                    }
+
+                    // Abgelaufene Bans nicht mehr anwenden
+                    if (ban.isExpired()) {
+                        continue;
+                    }
+
+                    // Whitelist-Check: Spieler auf der Whitelist dürfen nicht gebannt werden
+                    if (isWhitelisted(ban.playerName(), ban.playerUuid())) {
+                        getLogger().info("Spieler " + ban.playerName() + " ist auf der Whitelist, Ban wird übersprungen.");
+                        continue;
+                    }
+
+                    // Prüfen ob Ban bereits in Bukkit BanList ist
+                    BanList banList = Bukkit.getBanList(BanList.Type.NAME);
+                    if (banList.isBanned(ban.playerName())) {
+                        continue; // Bereits gebannt
+                    }
+
+                    // Ban lokal anwenden
+                    Date expiry = ban.isPermanent() ? null : ban.expiresAt();
+                    banList.addBan(ban.playerName(), ban.reason(), expiry, ban.staffName());
+
+                    // Falls Spieler online, kicken
+                    Player target = Bukkit.getPlayer(ban.playerName());
+                    if (target != null) {
+                        String duration = ban.isPermanent() ? "Permanent" : formatDurationStatic(
+                                Math.max(0, (ban.expiresAt().getTime() - System.currentTimeMillis()) / 1000)
+                        );
+                        String kickMsgKey = ban.isPermanent() ? "kick-ban" : "kick-tempban";
+                        String kickMsg = getReasonConfigManager().formatMessage(
+                                getReasonConfigManager().getMessage(kickMsgKey),
+                                getReasonConfigManager().createPlaceholders(ban.playerName(), ban.reason(), duration, ban.staffName(),
+                                        getConfig().getString("server-name", "In-Game"), ban.banId(), ban.banType())
+                        );
+                        target.kick(Component.text(kickMsg));
+                    }
+                }
+            });
         } catch (Exception e) {
             getLogger().log(Level.WARNING, "Fehler beim Local Ban Listener: " + e.getMessage(), e);
         }
@@ -1800,7 +1991,29 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                 );
 
                 event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_BANNED, Component.text(kickMsg));
+                return;
             }
+        }
+
+        // Fallback: Ban aus der gemeinsamen Datenbank prüfen, falls der Local Ban Listener
+        // noch nicht gelaufen ist (z. B. kurz nach Serverstart oder bei Sync-Verzögerung).
+        Optional<LocalBanDatabase.LocalBanEntry> dbBan = localBanDatabase.getLatestActiveBanForPlayer(playerName, playerUuid.toString());
+        if (dbBan.isPresent()) {
+            LocalBanDatabase.LocalBanEntry ban = dbBan.get();
+            String duration = "";
+            if (ban.expiresAt() != null) {
+                long diff = ban.expiresAt().getTime() - System.currentTimeMillis();
+                if (diff > 0) {
+                    duration = formatDurationStatic(diff / 1000);
+                }
+            }
+            String kickMsgKey = ban.isPermanent() ? "kick-ban" : "kick-tempban";
+            String kickMsg = reasonConfigManager.formatMessage(
+                    reasonConfigManager.getMessage(kickMsgKey),
+                    reasonConfigManager.createPlaceholders(playerName, ban.reason(), duration, ban.staffName(),
+                            getConfig().getString("server-name", "In-Game"), ban.banId(), ban.banType())
+            );
+            event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_BANNED, Component.text(kickMsg));
         }
     }
 
