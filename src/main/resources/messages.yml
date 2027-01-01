@@ -104,6 +104,3 @@ messages:
   broadcast-unban:
     - "{prefix}&a&lUNBAN &8| &e{player} &7wurde entbannt."
     - "{prefix}&7Von: &f{staff}"
-
-  # Command Usage (update existing)
-  usage-baninfo: "{prefix}&cVerwendung: &e/baninfo <Spieler|Ban-ID>"
