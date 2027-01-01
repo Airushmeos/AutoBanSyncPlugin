@@ -485,11 +485,19 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             executeUpdate(createIPsTableSQL, stmt -> {});
 
             // Indizes für schnelle Lookups
-            executeUpdate("CREATE INDEX IF NOT EXISTS idx_player_name ON player_data(current_name)", stmt -> {});
-            executeUpdate("CREATE INDEX IF NOT EXISTS idx_sessions_uuid ON player_sessions(uuid)", stmt -> {});
-            executeUpdate("CREATE INDEX IF NOT EXISTS idx_sessions_login_time ON player_sessions(login_time)", stmt -> {});
-            executeUpdate("CREATE INDEX IF NOT EXISTS idx_ips_uuid ON player_ips(uuid)", stmt -> {});
-            executeUpdate("CREATE INDEX IF NOT EXISTS idx_ips_ip ON player_ips(ip_address)", stmt -> {});
+            // MySQL kennt kein "CREATE INDEX IF NOT EXISTS", daher Fehler je Index ignorieren
+            for (String indexSql : new String[]{
+                    "CREATE INDEX IF NOT EXISTS idx_player_name ON player_data(current_name)",
+                    "CREATE INDEX IF NOT EXISTS idx_sessions_uuid ON player_sessions(uuid)",
+                    "CREATE INDEX IF NOT EXISTS idx_sessions_login_time ON player_sessions(login_time)",
+                    "CREATE INDEX IF NOT EXISTS idx_ips_uuid ON player_ips(uuid)",
+                    "CREATE INDEX IF NOT EXISTS idx_ips_ip ON player_ips(ip_address)"}) {
+                try {
+                    executeUpdate(indexSql, stmt -> {});
+                } catch (Exception ignored) {
+                    // Index existiert bereits oder wird von MySQL nicht unterstützt
+                }
+            }
         }
 
         /**
@@ -1138,10 +1146,18 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                     timestamp, timestamp, booleanType, varchar128);
             executeUpdate(createTableSQL, stmt -> {});
 
-            executeUpdate("CREATE INDEX IF NOT EXISTS idx_ban_id ON local_bans(ban_id)", stmt -> {});
-            executeUpdate("CREATE INDEX IF NOT EXISTS idx_player_name ON local_bans(player_name)", stmt -> {});
-            executeUpdate("CREATE INDEX IF NOT EXISTS idx_player_uuid ON local_bans(player_uuid)", stmt -> {});
-            executeUpdate("CREATE INDEX IF NOT EXISTS idx_created_at ON local_bans(created_at)", stmt -> {});
+            // MySQL kennt kein "CREATE INDEX IF NOT EXISTS", daher Fehler je Index ignorieren
+            for (String indexSql : new String[]{
+                    "CREATE INDEX IF NOT EXISTS idx_ban_id ON local_bans(ban_id)",
+                    "CREATE INDEX IF NOT EXISTS idx_player_name ON local_bans(player_name)",
+                    "CREATE INDEX IF NOT EXISTS idx_player_uuid ON local_bans(player_uuid)",
+                    "CREATE INDEX IF NOT EXISTS idx_created_at ON local_bans(created_at)"}) {
+                try {
+                    executeUpdate(indexSql, stmt -> {});
+                } catch (Exception ignored) {
+                    // Index existiert bereits oder wird von MySQL nicht unterstützt
+                }
+            }
         }
 
         /** Synchronisierte Query-Ausführung (SQLite-Connection ist nicht threadsicher). */
