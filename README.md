@@ -254,7 +254,8 @@ messages:
 | `/baninfo <Spieler\|Ban-ID>` | Zeigt detaillierte Ban-Informationen (lokal + API-Sync-Status) | `autobansync.ban` |
 | `/playerinfo <Spieler\|UUID>` | Zeigt umfassende Spieler-Infos (Profil, Spielzeit, Alt-Accounts) | `autobansync.ban` |
 | `/playerlogin <Spieler\|UUID> [Limit]` | Zeigt Login/Logout-Historie mit IPs und Servern | `autobansync.ban` |
-| `/banlog <clear [confirm]>` | Leert den lokalen Ban-Log (Audit-Log) | `autobansync.admin` |
+| `/banlog [Seite]` | Zeigt den lokalen Ban-Log (Audit-Log) an | `autobansync.admin` |
+| `/banlog clear confirm` | Leert den lokalen Ban-Log (Audit-Log) | `autobansync.admin` |
 | `/unban <Spieler\|Ban-ID>` | Entbannt einen Spieler & löscht lokalen Eintrag | `autobansync.ban` |
 
 > **Berechtigungen:**

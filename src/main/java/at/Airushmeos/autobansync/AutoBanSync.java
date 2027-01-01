@@ -581,23 +581,43 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         public void onPlayerLogin(UUID uuid, String playerName, String ipAddress, String serverName) {
             Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
                 plugin.getLogger().info("[IP-Debug] Storing login for " + playerName + " (" + uuid + ") with IP: " + ipAddress);
+                boolean mysql = "mysql".equalsIgnoreCase(dbType);
+
                 // Spieler-Profil aktualisieren oder erstellen
-                String upsertPlayerSQL = """
-                    INSERT INTO player_data (uuid, current_name, first_join, last_login, current_session_start, last_ip, is_online)
-                    VALUES (?, ?, COALESCE((SELECT first_join FROM player_data WHERE uuid = ?), CURRENT_TIMESTAMP), CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, TRUE)
-                    ON CONFLICT(uuid) DO UPDATE SET
-                        current_name = excluded.current_name,
-                        last_login = CURRENT_TIMESTAMP,
-                        current_session_start = CURRENT_TIMESTAMP,
-                        last_ip = excluded.last_ip,
-                        is_online = TRUE
-                    """;
-                executeUpdate(upsertPlayerSQL, stmt -> {
-                    stmt.setString(1, uuid.toString());
-                    stmt.setString(2, playerName);
-                    stmt.setString(3, uuid.toString());
-                    stmt.setString(4, ipAddress);
-                });
+                if (mysql) {
+                    String upsertPlayerSQL = """
+                        INSERT INTO player_data (uuid, current_name, first_join, last_login, current_session_start, last_ip, is_online)
+                        VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, TRUE)
+                        ON DUPLICATE KEY UPDATE
+                            current_name = VALUES(current_name),
+                            last_login = CURRENT_TIMESTAMP,
+                            current_session_start = CURRENT_TIMESTAMP,
+                            last_ip = VALUES(last_ip),
+                            is_online = TRUE
+                        """;
+                    executeUpdate(upsertPlayerSQL, stmt -> {
+                        stmt.setString(1, uuid.toString());
+                        stmt.setString(2, playerName);
+                        stmt.setString(3, ipAddress);
+                    });
+                } else {
+                    String upsertPlayerSQL = """
+                        INSERT INTO player_data (uuid, current_name, first_join, last_login, current_session_start, last_ip, is_online)
+                        VALUES (?, ?, COALESCE((SELECT first_join FROM player_data WHERE uuid = ?), CURRENT_TIMESTAMP), CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, TRUE)
+                        ON CONFLICT(uuid) DO UPDATE SET
+                            current_name = excluded.current_name,
+                            last_login = CURRENT_TIMESTAMP,
+                            current_session_start = CURRENT_TIMESTAMP,
+                            last_ip = excluded.last_ip,
+                            is_online = TRUE
+                        """;
+                    executeUpdate(upsertPlayerSQL, stmt -> {
+                        stmt.setString(1, uuid.toString());
+                        stmt.setString(2, playerName);
+                        stmt.setString(3, uuid.toString());
+                        stmt.setString(4, ipAddress);
+                    });
+                }
 
                 // Session-Eintrag erstellen
                 String insertSessionSQL = """
@@ -612,12 +632,18 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                 });
 
                 // IP-Historie aktualisieren
-                String upsertIPSQL = """
-                    INSERT INTO player_ips (uuid, ip_address, first_seen, last_seen)
-                    VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-                    ON CONFLICT(uuid, ip_address) DO UPDATE SET
-                        last_seen = CURRENT_TIMESTAMP
-                    """;
+                String upsertIPSQL = mysql
+                        ? """
+                            INSERT INTO player_ips (uuid, ip_address, first_seen, last_seen)
+                            VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                            ON DUPLICATE KEY UPDATE last_seen = CURRENT_TIMESTAMP
+                            """
+                        : """
+                            INSERT INTO player_ips (uuid, ip_address, first_seen, last_seen)
+                            VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                            ON CONFLICT(uuid, ip_address) DO UPDATE SET
+                                last_seen = CURRENT_TIMESTAMP
+                            """;
                 executeUpdate(upsertIPSQL, stmt -> {
                     stmt.setString(1, uuid.toString());
                     stmt.setString(2, ipAddress);
@@ -630,6 +656,47 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
          */
         public void onPlayerLogout(UUID uuid, String playerName) {
             Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
+                if ("mysql".equalsIgnoreCase(dbType)) {
+                    Timestamp lastLogout = executeQuery(
+                            "SELECT last_logout FROM player_data WHERE uuid = ?",
+                            stmt -> {
+                                stmt.setString(1, uuid.toString());
+                                ResultSet rs = stmt.executeQuery();
+                                return rs.next() ? rs.getTimestamp("last_logout") : null;
+                            });
+
+                    String mysqlSessionSQL = """
+                        UPDATE player_sessions
+                        SET logout_time = CURRENT_TIMESTAMP,
+                            duration_seconds = TIMESTAMPDIFF(SECOND, login_time, CURRENT_TIMESTAMP)
+                        WHERE uuid = ? AND logout_time IS NULL
+                        """;
+                    executeUpdate(mysqlSessionSQL, stmt -> {
+                        stmt.setString(1, uuid.toString());
+                    });
+
+                    Timestamp since = lastLogout != null ? lastLogout : new Timestamp(0L);
+                    String mysqlPlayerSQL = """
+                        UPDATE player_data
+                        SET total_playtime_seconds = total_playtime_seconds + COALESCE((
+                            SELECT SUM(ps.duration_seconds)
+                            FROM player_sessions ps
+                            WHERE ps.uuid = ? AND ps.logout_time IS NOT NULL AND ps.duration_seconds IS NOT NULL
+                            AND ps.login_time > ?
+                        ), 0),
+                        last_logout = CURRENT_TIMESTAMP,
+                        current_session_start = NULL,
+                        is_online = FALSE
+                        WHERE uuid = ?
+                        """;
+                    executeUpdate(mysqlPlayerSQL, stmt -> {
+                        stmt.setString(1, uuid.toString());
+                        stmt.setTimestamp(2, since);
+                        stmt.setString(3, uuid.toString());
+                    });
+                    return;
+                }
+
                 // Aktuelle Session finden und aktualisieren
                 String updateSessionSQL = """
                     UPDATE player_sessions
@@ -873,12 +940,11 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         public void forceOffline(UUID uuid) {
             Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> {
                 // Offene Sessions schließen
-                String updateSessionSQL = """
-                    UPDATE player_sessions
-                    SET logout_time = CURRENT_TIMESTAMP,
-                        duration_seconds = CAST((julianday(CURRENT_TIMESTAMP) - julianday(login_time)) * 86400 AS INTEGER)
-                    WHERE uuid = ? AND logout_time IS NULL
-                    """;
+                String durationExpr = "mysql".equalsIgnoreCase(dbType)
+                        ? "TIMESTAMPDIFF(SECOND, login_time, CURRENT_TIMESTAMP)"
+                        : "CAST((julianday(CURRENT_TIMESTAMP) - julianday(login_time)) * 86400 AS INTEGER)";
+                String updateSessionSQL = "UPDATE player_sessions SET logout_time = CURRENT_TIMESTAMP, duration_seconds = "
+                        + durationExpr + " WHERE uuid = ? AND logout_time IS NULL";
                 executeUpdate(updateSessionSQL, stmt -> {
                     stmt.setString(1, uuid.toString());
                 });
@@ -1228,7 +1294,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             try {
                 String today = LocalDateTime.now().format(idFormatter);
                 int maxId = executeQuery(
-                        "SELECT MAX(CAST(SUBSTR(ban_id, INSTR(ban_id, '-') + 1) AS INTEGER)) FROM local_bans WHERE ban_id LIKE ?",
+                        "SELECT MAX(CAST(SUBSTR(ban_id, INSTR(ban_id, '-') + 1) AS " + (isMySQL() ? "SIGNED" : "INTEGER") + ")) FROM local_bans WHERE ban_id LIKE ?",
                         stmt -> {
                             stmt.setString(1, "ABS-" + today + "-%");
                             ResultSet rs = stmt.executeQuery();
@@ -1251,7 +1317,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             if (isMySQL()) {
                 try {
                     int maxId = executeQuery(
-                            "SELECT MAX(CAST(SUBSTR(ban_id, INSTR(ban_id, '-') + 1) AS INTEGER)) FROM local_bans WHERE ban_id LIKE ?",
+                            "SELECT MAX(CAST(SUBSTR(ban_id, INSTR(ban_id, '-') + 1) AS " + (isMySQL() ? "SIGNED" : "INTEGER") + ")) FROM local_bans WHERE ban_id LIKE ?",
                             stmt -> {
                                 stmt.setString(1, "ABS-" + today + "-%");
                                 ResultSet rs = stmt.executeQuery();
@@ -1422,6 +1488,38 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         /**
          * Löscht alle Ban-Einträge aus der lokalen Datenbank (Banlog clearen)
          */
+        public List<LocalBanEntry> getBanLogEntries(int limit, int offset) {
+            String sql = "SELECT * FROM local_bans ORDER BY id DESC LIMIT ? OFFSET ?";
+            try {
+                return executeQuery(sql, stmt -> {
+                    stmt.setInt(1, limit);
+                    stmt.setInt(2, offset);
+                    ResultSet rs = stmt.executeQuery();
+                    List<LocalBanEntry> bans = new ArrayList<>();
+                    while (rs.next()) {
+                        bans.add(mapResultSet(rs));
+                    }
+                    return bans;
+                });
+            } catch (Exception e) {
+                plugin.getLogger().warning("Fehler beim Abrufen des Banlogs: " + e.getMessage());
+                return new ArrayList<>();
+            }
+        }
+
+        public int getBanLogCount() {
+            String sql = "SELECT COUNT(*) FROM local_bans";
+            try {
+                return executeQuery(sql, stmt -> {
+                    ResultSet rs = stmt.executeQuery();
+                    return rs.next() ? rs.getInt(1) : 0;
+                });
+            } catch (Exception e) {
+                plugin.getLogger().warning("Fehler beim Zaehlen des Banlogs: " + e.getMessage());
+                return -1;
+            }
+        }
+
         public boolean clearBanLog() {
             String sql = "DELETE FROM local_bans";
             try {
@@ -1641,7 +1739,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             getCommand("autobansync").setTabCompleter(cmdHandler);
         }
         // Standalone commands registrieren
-        for (String cmdName : List.of("ban", "tempban", "mute", "unban", "banreasons", "baninfo", "playerinfo", "playerlogin")) {
+        for (String cmdName : List.of("ban", "tempban", "mute", "unban", "banreasons", "baninfo", "playerinfo", "playerlogin", "banlog")) {
             if (getCommand(cmdName) != null) {
                 getCommand(cmdName).setExecutor(cmdHandler);
                 getCommand(cmdName).setTabCompleter(cmdHandler);
@@ -3529,11 +3627,23 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
             }
 
             if (args.length == 0) {
-                sendMessage(sender, "usage-banlog");
+                showBanLog(sender, 1);
                 return true;
             }
 
             String subCommand = args[0].toLowerCase();
+
+            if (!subCommand.equals("clear")) {
+                int page;
+                try {
+                    page = Integer.parseInt(subCommand);
+                } catch (NumberFormatException e) {
+                    sendMessage(sender, "usage-banlog");
+                    return true;
+                }
+                showBanLog(sender, Math.max(1, page));
+                return true;
+            }
 
             if (subCommand.equals("clear")) {
                 // Bestätigung erforderlich
@@ -3553,6 +3663,50 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
 
             sendMessage(sender, "usage-banlog");
             return true;
+        }
+
+        /**
+         * Zeigt eine Seite des Banlogs an (neueste Eintraege zuerst)
+         */
+        private void showBanLog(CommandSender sender, int page) {
+            final int pageSize = 10;
+            int total = plugin.getLocalBanDatabase().getBanLogCount();
+            if (total < 0) {
+                sendMessage(sender, "banlog-error");
+                return;
+            }
+            if (total == 0) {
+                sendMessage(sender, "banlog-empty");
+                return;
+            }
+
+            int maxPage = (total + pageSize - 1) / pageSize;
+            if (page > maxPage) {
+                page = maxPage;
+            }
+
+            List<LocalBanDatabase.LocalBanEntry> entries = plugin.getLocalBanDatabase()
+                    .getBanLogEntries(pageSize, (page - 1) * pageSize);
+
+            DateTimeFormatter dateFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm");
+            sendMessage(sender, "banlog-header", Map.of(
+                    "page", String.valueOf(page),
+                    "pages", String.valueOf(maxPage),
+                    "total", String.valueOf(total)
+            ));
+            for (LocalBanDatabase.LocalBanEntry entry : entries) {
+                sendMessage(sender, "banlog-entry", Map.of(
+                        "id", entry.banId(),
+                        "player", entry.playerName() == null ? "-" : entry.playerName(),
+                        "type", entry.banType() == null ? "-" : entry.banType(),
+                        "reason", entry.reason() == null ? "-" : entry.reason(),
+                        "staff", entry.staffName() == null ? "-" : entry.staffName(),
+                        "date", entry.createdAt() == null ? "-" : entry.createdAt().toLocalDateTime().format(dateFormatter)
+                ));
+            }
+            if (page < maxPage) {
+                sendMessage(sender, "banlog-page-hint", Map.of("page", String.valueOf(page + 1)));
+            }
         }
 
         /**

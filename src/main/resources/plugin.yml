@@ -44,9 +44,9 @@ commands:
     permission: autobansync.ban
     usage: /playerlogin <Spieler|UUID> [Limit]
   banlog:
-    description: Verwaltet den Ban-Log (leeren)
+    description: Zeigt den Ban-Log an oder leert ihn
     permission: autobansync.admin
-    usage: /banlog <clear>
+    usage: /banlog [Seite|clear]
 permissions:
   autobansync.admin:
     description: Erlaubt die Steuerung und Verwaltung von AutoBanSync
