@@ -348,7 +348,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                     initializeMySQL();
                     mysqlSuccess = true;
                 } catch (Exception e) {
-                    plugin.getLogger().warning("MySQL-Verbindung fehlgeschlagen, fallback auf SQLite: " + e.getMessage());
+                    plugin.getLogger().warning("MySQL-Verbindung fehlgeschlagen (" + mysqlHostPort(plugin) + "), fallback auf SQLite: " + e.getMessage());
                     mysqlSuccess = false;
                 }
             }
@@ -1014,6 +1014,11 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
         ) {}
     }
 
+    /** Gibt host:port der konfigurierten MySQL-Verbindung zurück (für Fehlermeldungen). */
+    private static String mysqlHostPort(AutoBanSync plugin) {
+        return plugin.getConfig().getString("database.mysql.host", "localhost") + ":" + plugin.getConfig().getInt("database.mysql.port", 3306);
+    }
+
     /**
      * Ban-Datenbank für Ban-IDs und Metadaten.
      * Bei database.type=mysql wird die geteilte MySQL-Datenbank genutzt, damit
@@ -1043,7 +1048,7 @@ public final class AutoBanSync extends JavaPlugin implements Listener {
                     initializeMySQL();
                     mysqlSuccess = true;
                 } catch (Exception e) {
-                    plugin.getLogger().warning("MySQL-Verbindung für Ban-Datenbank fehlgeschlagen, Fallback auf lokale SQLite: " + e.getMessage());
+                    plugin.getLogger().warning("MySQL-Verbindung für Ban-Datenbank fehlgeschlagen (" + mysqlHostPort(plugin) + "), Fallback auf lokale SQLite: " + e.getMessage());
                 }
             }
 
